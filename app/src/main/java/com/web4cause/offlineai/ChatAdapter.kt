@@ -32,8 +32,9 @@ class ChatAdapter(
 
         tv.text = msg.text
 
+        val density = context.resources.displayMetrics.density
         val bg = GradientDrawable().apply {
-            cornerRadius = 28f
+            cornerRadius = 14f * density
             setColor(
                 ContextCompat.getColor(
                     context,
@@ -53,5 +54,12 @@ class ChatAdapter(
     fun addMessage(message: ChatMessage) {
         messages.add(message)
         notifyItemInserted(messages.lastIndex)
+    }
+
+    fun clear() {
+        val size = messages.size
+        if (size == 0) return
+        messages.clear()
+        notifyItemRangeRemoved(0, size)
     }
 }

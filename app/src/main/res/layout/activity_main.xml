@@ -10,48 +10,60 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surface_card"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="16dp">
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:text="@string/status_no_model"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
 
-            <TextView
+            <Button
+                android:id="@+id/downloadModelButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="@string/download_model"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/loadModelButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="@string/load_model"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/clearChatButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/statusText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/status_no_model"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:text="@string/clear_chat"
+                android:textSize="11sp" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/downloadModelButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:text="@string/download_model"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/loadModelButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/load_model"
-            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Chat messages -->
@@ -80,7 +92,7 @@
             android:backgroundTint="@color/primary"
             android:hint="@string/hint_message"
             android:imeOptions="actionSend"
-            android:inputType="textCapSentences|textMultiLine"
+            android:inputType="textCapSentences"
             android:maxLines="4"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary" />
