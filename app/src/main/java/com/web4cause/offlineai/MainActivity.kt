@@ -2,6 +2,7 @@ package com.web4cause.offlineai
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -96,11 +97,14 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLogger.install(filesDir)
         setTheme(R.style.Theme_OfflineAi)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         settings = AppSettings(this)
+
+        showLastCrashIfAny()
 
         adapter = ChatAdapter(messages) { message, position ->
             showMessageActions(message, position)
@@ -263,11 +267,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showLastCrashIfAny() {
+        val crash = CrashLogger.consumeLastCrash(filesDir) ?: return
+        if (isFinishing || isDestroyed) return
+        runCatching {
+            AlertDialog.Builder(this)
+                .setTitle("Previous crash report")
+                .setMessage(crash.take(1500))
+                .setPositiveButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Offline Ai Crash", crash))
+                    Toast.makeText(this, "Crash log copied", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Dismiss", null)
+                .show()
+        }
+    }
+
+    private fun recommendedContextSize(): Int {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 1024
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
+        return when {
+            totalGb >= 5.5 -> 2048
+            totalGb >= 3.5 -> 1536
+            else -> 1024
+        }
+    }
+
     private fun initTextToSpeech() {
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.getDefault()
-                ttsReady = true
+        runCatching {
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { tts?.language = Locale.getDefault() }
+                    ttsReady = true
+                }
             }
         }
     }
@@ -473,6 +508,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun autoLoadLastModel() {
+        val crashGuardPrefs = getSharedPreferences("offline_ai_guard", Context.MODE_PRIVATE)
+        val crashedFile = crashGuardPrefs.getString("pending_load_file", null)
+        if (!crashedFile.isNullOrBlank()) {
+            // Previous launch crashed/was killed while loading this model; avoid crash loop!
+            crashGuardPrefs.edit().remove("pending_load_file").apply()
+            addSystemNotice(
+                "Skipped auto-loading \"$crashedFile\" because the app closed unexpectedly while loading it. " +
+                    "Try a smaller model like SmolLM2-135M or Qwen2.5-0.5B."
+            )
+            return
+        }
+
         val last = settings.lastModelFile
         val preferred = if (!last.isNullOrBlank()) File(filesDir, last) else null
         val target = when {
@@ -871,14 +918,16 @@ class MainActivity : AppCompatActivity() {
                 engine.generateStream(promptTurns, genConfig) { chunk ->
                     buffer.append(chunk)
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (now - lastUiPostMs.get() >= 35L || pendingUiUpdate.compareAndSet(false, true)) {
-                        lastUiPostMs.set(now)
-                        val snapshotText = "${buffer} ▋"
-                        runOnUiThread {
-                            pendingUiUpdate.set(false)
-                            if (!isFinishing && !isDestroyed) {
-                                adapter.updateMessageText(assistantIdx, snapshotText)
-                                scrollToBottom()
+                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 45L)) {
+                        if (pendingUiUpdate.compareAndSet(false, true)) {
+                            lastUiPostMs.set(now)
+                            val snapshotText = "${buffer} ▋"
+                            runOnUiThread {
+                                pendingUiUpdate.set(false)
+                                if (!isFinishing && !isDestroyed) {
+                                    adapter.updateMessageText(assistantIdx, snapshotText)
+                                    scrollToBottom()
+                                }
                             }
                         }
                     }
@@ -1106,14 +1155,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadLocalFile(file: File) {
+        val crashGuardPrefs = getSharedPreferences("offline_ai_guard", Context.MODE_PRIVATE)
+        crashGuardPrefs.edit().putString("pending_load_file", file.name).apply()
+        val ctxSize = recommendedContextSize()
         setBusy(true)
         binding.statusText.text = "Loading ${file.name}…"
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { engine.loadModel(file) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.loadModel(file, maxCtx = ctxSize).getOrThrow() }
+            }
+            crashGuardPrefs.edit().remove("pending_load_file").apply()
             result.onSuccess { name ->
                 settings.lastModelFile = name
                 binding.statusText.text = getString(R.string.status_ready, name)
-                addSystemNotice("Loaded model: $name")
+                addSystemNotice("Loaded model: $name (ctx=$ctxSize)")
             }.onFailure { err ->
                 binding.statusText.text = getString(R.string.status_no_model)
                 addSystemNotice("Error loading model: ${err.message}")
@@ -1263,12 +1318,14 @@ class MainActivity : AppCompatActivity() {
         val lastIdx = messages.lastIndex
         if (lastIdx < 0) return
         binding.chatRecyclerView.post {
-            val lm = binding.chatRecyclerView.layoutManager as? LinearLayoutManager
-            // Large negative offset pins the BOTTOM of a tall streaming bubble right above the input dock.
-            if (lm != null) {
-                lm.scrollToPositionWithOffset(lastIdx, -1_000_000)
-            } else {
-                binding.chatRecyclerView.scrollToPosition(lastIdx)
+            if (isFinishing || isDestroyed) return@post
+            val count = adapter.itemCount
+            if (count <= 0) return@post
+            runCatching {
+                binding.chatRecyclerView.scrollToPosition(count - 1)
+                if (binding.chatRecyclerView.canScrollVertically(1)) {
+                    binding.chatRecyclerView.scrollBy(0, 4096)
+                }
             }
         }
     }

@@ -202,6 +202,9 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeLoadModel(
     }
 
     llama_model_params mparams = llama_model_default_params();
+    // Memory-map weights so Android 10 devices with low RAM don't duplicate the GGUF in heap.
+    mparams.use_mmap = true;
+    mparams.use_mlock = false;
     g_model = llama_model_load_from_file(path.c_str(), mparams);
     if (!g_model) {
         LOGE("Failed to load model from %s", path.c_str());
@@ -221,7 +224,7 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeLoadModel(
         safe_ctx = train_ctx;
     }
     const int32_t safe_threads = std::max<int32_t>(1, n_threads);
-    const int32_t safe_batch = std::min<int32_t>(512, safe_ctx);
+    const int32_t safe_batch = std::min<int32_t>(256, safe_ctx);
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(safe_ctx);

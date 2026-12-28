@@ -24,7 +24,7 @@ class LocalModelEngine {
         nativeAvailable = try {
             System.loadLibrary("offlineai_llama")
             true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -35,7 +35,7 @@ class LocalModelEngine {
 
     fun isNativeReady(): Boolean = nativeAvailable
 
-    fun loadModel(modelFile: File): Result<String> = synchronized(lock) {
+    fun loadModel(modelFile: File, maxCtx: Int = 1536): Result<String> = synchronized(lock) {
         if (!modelFile.exists() || !modelFile.canRead() || modelFile.length() < ModelCatalog.MIN_MODEL_BYTES) {
             return Result.failure(
                 IllegalArgumentException("Model file is missing or incomplete: ${modelFile.name}")
@@ -48,7 +48,8 @@ class LocalModelEngine {
         }
 
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
-        val ok = nativeLoadModel(modelFile.absolutePath, nThreads = threads, nCtx = 2048)
+        val safeCtx = maxCtx.coerceIn(512, 2048)
+        val ok = nativeLoadModel(modelFile.absolutePath, nThreads = threads, nCtx = safeCtx)
         if (ok) {
             loadedModelName = modelFile.name
             Result.success(modelFile.name)
