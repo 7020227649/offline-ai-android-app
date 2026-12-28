@@ -140,7 +140,9 @@ class MainActivity : AppCompatActivity() {
         val container = dialogView.findViewById<LinearLayout>(R.id.modelsContainer)
 
         val totalBytes = ModelCatalog.totalStorageBytes(filesDir)
-        summaryText.text = "Storage used: ${ModelCatalog.formatBytes(totalBytes)}"
+        val freeBytes = filesDir.usableSpace
+        summaryText.text =
+            "Used: ${ModelCatalog.formatBytes(totalBytes)}  •  Free: ${ModelCatalog.formatBytes(freeBytes)}"
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.models_button)
@@ -454,6 +456,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadModel(spec: ModelSpec) {
         val url = spec.downloadUrl ?: return
+        val requiredBytes = spec.approxSizeBytes + 50_000_000L // leave 50 MB headroom
+        if (filesDir.usableSpace < requiredBytes) {
+            addSystemNotice(
+                "Not enough storage to download ${spec.displayName}. " +
+                    "Need ~${ModelCatalog.formatBytes(requiredBytes)}, " +
+                    "available: ${ModelCatalog.formatBytes(filesDir.usableSpace)}."
+            )
+            return
+        }
         val dest = File(filesDir, spec.fileName)
         val temp = File(filesDir, "${spec.fileName}.part")
         setBusy(true)
