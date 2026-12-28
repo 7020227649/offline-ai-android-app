@@ -14,7 +14,7 @@ A lightweight Android app (`com.web4cause.offlineai`) targeting **Android 10+ (A
 - **Image Attachments + Offline OCR:** Tap **`+ Image`** to attach photos/screenshots/notes; read offline via **ML Kit Text Recognition**.
 - **Live Web Search Grounding:** Toggle **`Web: ON / OFF`** (DuckDuckGo HTML Lite + Wikipedia API fallback, zero API keys).
 - **Streaming + Stop + Multi-Turn Memory + History:** UTF-8-safe token streaming, instant cancel, up to 8 turns context, atomic local JSON history (`allowBackup="false"`).
-- **3-Model Library & Settings:** `SmolLM2-135M-Instruct` (~105 MB), `Qwen2.5-0.5B-Instruct` (~491 MB), `Qwen2.5-1.5B-Instruct` (~1.12 GB), custom `.gguf` import, free-space check, **Delete**, and **Temperature / Max Tokens / System Prompt** controls.
+- **10-Model Library (all ≤ 1.5 GB) & Storage Manager:** `SmolLM2-135M` (105 MB), `SmolLM2-360M` (271 MB), `Qwen2.5-0.5B` (491 MB), `Qwen2.5-Coder-0.5B` (491 MB), `TinyLlama-1.1B` (669 MB), `Llama-3.2-1B` (808 MB), `SmolLM2-1.7B` (1.06 GB), `Qwen2.5-1.5B` (1.12 GB), `Qwen2.5-Coder-1.5B` (1.12 GB), and `DeepSeek-R1-Distill-Qwen-1.5B` (1.12 GB) — plus custom `.gguf` import, free-space check, **Delete**, and **Temperature / Max Tokens / System Prompt** controls.
 - **Release Polish:** Long-press **Copy / Share / Open as Mind Map / Create PPT / Retry**, adaptive vector icon, dark splash screen, and R8-shrunk signed release APK.
 
 ## Build APK
