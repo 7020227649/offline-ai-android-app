@@ -6,9 +6,11 @@
     <string name="download_model">Get SmolLM2</string>
     <string name="clear_chat">Clear</string>
     <string name="send">Send</string>
+    <string name="stop">Stop</string>
     <string name="hint_message">Ask Offline Ai…</string>
     <string name="status_no_model">No model loaded • Tap Get SmolLM2</string>
     <string name="status_thinking">Thinking…</string>
+    <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
     <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Get SmolLM2 (or Load GGUF) to chat completely offline on Android 10+.</string>
 </resources>

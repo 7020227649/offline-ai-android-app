@@ -4,9 +4,18 @@ import java.io.File
 
 /**
  * Thread-safe offline inference wrapper for tiny GGUF models
- * (e.g. SmolLM2-135M-Instruct-Q4_K_M.gguf).
+ * (e.g. SmolLM2-135M-Instruct-Q4_K_M.gguf) with token streaming,
+ * cancellation, and multi-turn conversation support.
  */
 class LocalModelEngine {
+
+    /** Callback invoked by native code as UTF-8 bytes are generated. */
+    private class TokenBridge(private val onChunk: (String) -> Unit) {
+        @Suppress("unused")
+        fun onTokenBytes(bytes: ByteArray) {
+            onChunk(String(bytes, Charsets.UTF_8))
+        }
+    }
 
     private var nativeAvailable = false
     private var loadedModelName: String? = null
@@ -50,26 +59,65 @@ class LocalModelEngine {
         }
     }
 
-    fun generate(prompt: String): String = synchronized(lock) {
+    /**
+     * Streams tokens for the provided conversation turns (oldest -> newest).
+     * Call [stopGeneration] from any thread to cancel mid-reply without blocking.
+     */
+    fun generateStream(
+        history: List<ChatMessage>,
+        maxTokens: Int = 256,
+        onToken: (String) -> Unit
+    ): Result<Unit> = synchronized(lock) {
         if (loadedModelName == null) {
-            return "Please tap Get SmolLM2 or Load GGUF first."
+            return Result.failure(IllegalStateException("Please tap Get SmolLM2 or Load GGUF first."))
         }
         if (!nativeAvailable) {
-            return "Native inference library (libofflineai_llama.so) is not available."
+            return Result.failure(
+                IllegalStateException("Native inference library (libofflineai_llama.so) is not available.")
+            )
         }
-        val bytes = nativeGenerateBytes(prompt, maxTokens = 256)
-            ?: return "Generation returned empty result."
-        return String(bytes, Charsets.UTF_8)
+        if (history.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Conversation history is empty."))
+        }
+
+        val roles = Array(history.size) { i -> if (history[i].isUser) "user" else "assistant" }
+        val contents = Array(history.size) { i -> history[i].text }
+
+        val errBytes = nativeGenerateStream(roles, contents, maxTokens, TokenBridge(onToken))
+        return if (errBytes == null) {
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(String(errBytes, Charsets.UTF_8)))
+        }
     }
 
-    fun release() = synchronized(lock) {
+    /**
+     * Requests cancellation of an in-flight generation.
+     * Intentionally does NOT acquire [lock] so it never deadlocks.
+     */
+    fun stopGeneration() {
         if (nativeAvailable) {
-            nativeRelease()
+            nativeStop()
         }
-        loadedModelName = null
+    }
+
+    fun release() {
+        stopGeneration()
+        synchronized(lock) {
+            if (nativeAvailable) {
+                nativeRelease()
+            }
+            loadedModelName = null
+        }
     }
 
     private external fun nativeLoadModel(path: String, nThreads: Int, nCtx: Int): Boolean
-    private external fun nativeGenerateBytes(prompt: String, maxTokens: Int): ByteArray?
+    private external fun nativeGenerateStream(
+        roles: Array<String>,
+        contents: Array<String>,
+        maxTokens: Int,
+        callback: TokenBridge
+    ): ByteArray?
+    private external fun nativeStop()
     private external fun nativeRelease()
 }

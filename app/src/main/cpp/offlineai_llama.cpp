@@ -1,5 +1,7 @@
 #include <jni.h>
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -13,12 +15,22 @@
 
 namespace {
 std::mutex g_mutex;
+std::atomic<bool> g_stop_requested{false};
 bool g_backend_initialized = false;
 llama_model* g_model = nullptr;
 llama_context* g_ctx = nullptr;
 const llama_vocab* g_vocab = nullptr;
 int32_t g_n_ctx = 0;
 int32_t g_n_batch = 512;
+
+constexpr const char* kSystemPrompt =
+    "You are Offline Ai, a helpful, concise assistant by web4cause.com.";
+
+constexpr const char* kStopMarkers[] = {
+    "<|im_end|>",
+    "<|endoftext|>",
+    "</s>"
+};
 
 void free_model_locked() {
     if (g_ctx) {
@@ -47,22 +59,103 @@ jbyteArray string_to_byte_array(JNIEnv* env, const std::string& text) {
     return arr;
 }
 
-std::string format_chat_prompt(const std::string& user_message) {
-    static constexpr const char* kSystemPrompt =
-        "You are Offline Ai, a helpful, concise assistant by web4cause.com.";
+std::string jstring_to_std(JNIEnv* env, jstring jstr) {
+    if (!jstr) return {};
+    const char* raw = env->GetStringUTFChars(jstr, nullptr);
+    if (!raw) return {};
+    std::string out(raw);
+    env->ReleaseStringUTFChars(jstr, raw);
+    return out;
+}
 
-    llama_chat_message msgs[2] = {
-        { "system", kSystemPrompt },
-        { "user", user_message.c_str() }
-    };
+// Returns the number of bytes from the start of s that form complete UTF-8 code points.
+size_t valid_utf8_prefix_len(const std::string& s) {
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t seq_len = 0;
+        if (c < 0x80) {
+            seq_len = 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            seq_len = 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            seq_len = 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            seq_len = 4;
+        } else {
+            // Invalid leading byte; emit it so decoding replaces it rather than stalling.
+            seq_len = 1;
+        }
+        if (i + seq_len > n) {
+            break; // Incomplete trailing UTF-8 sequence; wait for more bytes.
+        }
+        i += seq_len;
+    }
+    return i;
+}
+
+// Returns length of longest suffix of s that is a prefix of any stop marker.
+size_t stop_marker_prefix_len(const std::string& s) {
+    size_t best = 0;
+    for (const char* marker : kStopMarkers) {
+        const size_t mlen = std::strlen(marker);
+        const size_t max_check = std::min(s.size(), mlen - 1);
+        for (size_t len = max_check; len > best; --len) {
+            if (s.compare(s.size() - len, len, marker, len) == 0) {
+                best = len;
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+// Finds earliest full stop marker in s; returns std::string::npos if none.
+size_t find_stop_marker(const std::string& s) {
+    size_t earliest = std::string::npos;
+    for (const char* marker : kStopMarkers) {
+        size_t pos = s.find(marker);
+        if (pos != std::string::npos && (earliest == std::string::npos || pos < earliest)) {
+            earliest = pos;
+        }
+    }
+    return earliest;
+}
+
+bool emit_bytes(JNIEnv* env, jobject callback, jmethodID on_token_method, const std::string& chunk) {
+    if (chunk.empty() || !callback || !on_token_method) return true;
+    jbyteArray arr = string_to_byte_array(env, chunk);
+    if (!arr) return false;
+    env->CallVoidMethod(callback, on_token_method, arr);
+    env->DeleteLocalRef(arr);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return true;
+}
+
+std::string format_chat_history(
+    const std::vector<std::string>& roles,
+    const std::vector<std::string>& contents
+) {
+    std::vector<llama_chat_message> msgs;
+    msgs.reserve(roles.size() + 1);
+    msgs.push_back({ "system", kSystemPrompt });
+    for (size_t i = 0; i < roles.size(); ++i) {
+        msgs.push_back({ roles[i].c_str(), contents[i].c_str() });
+    }
 
     const char* tmpl = g_model ? llama_model_chat_template(g_model, nullptr) : nullptr;
     if (tmpl && tmpl[0] != '\0') {
-        int32_t needed = llama_chat_apply_template(tmpl, msgs, 2, true, nullptr, 0);
+        int32_t needed = llama_chat_apply_template(
+            tmpl, msgs.data(), msgs.size(), true, nullptr, 0
+        );
         if (needed > 0) {
             std::vector<char> buf(static_cast<size_t>(needed) + 1, '\0');
             int32_t written = llama_chat_apply_template(
-                tmpl, msgs, 2, true, buf.data(), static_cast<int32_t>(buf.size())
+                tmpl, msgs.data(), msgs.size(), true, buf.data(), static_cast<int32_t>(buf.size())
             );
             if (written > 0) {
                 return std::string(buf.data(), static_cast<size_t>(std::min(written, needed)));
@@ -72,25 +165,15 @@ std::string format_chat_prompt(const std::string& user_message) {
 
     // ChatML fallback (used by SmolLM2-Instruct and Qwen2.5-Instruct)
     std::string out;
-    out += "<|im_start|>system\n";
-    out += kSystemPrompt;
-    out += "<|im_end|>\n<|im_start|>user\n";
-    out += user_message;
-    out += "<|im_end|>\n<|im_start|>assistant\n";
+    for (const auto& msg : msgs) {
+        out += "<|im_start|>";
+        out += msg.role;
+        out += "\n";
+        out += msg.content;
+        out += "<|im_end|>\n";
+    }
+    out += "<|im_start|>assistant\n";
     return out;
-}
-
-void strip_trailing_stop_markers(std::string& s) {
-    const char* markers[] = { "<|im_end|>", "<|endoftext|>", "</s>" };
-    for (const char* marker : markers) {
-        size_t pos = s.find(marker);
-        if (pos != std::string::npos) {
-            s.resize(pos);
-        }
-    }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\n' || s.back() == '\r' || s.back() == '\t')) {
-        s.pop_back();
-    }
 }
 } // namespace
 
@@ -103,12 +186,12 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeLoadModel(
     jint n_ctx
 ) {
     if (!path_str) return JNI_FALSE;
-    const char* raw_path = env->GetStringUTFChars(path_str, nullptr);
-    if (!raw_path) return JNI_FALSE;
-    std::string path(raw_path);
-    env->ReleaseStringUTFChars(path_str, raw_path);
+    const std::string path = jstring_to_std(env, path_str);
+    if (path.empty()) return JNI_FALSE;
 
+    g_stop_requested.store(true);
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_stop_requested.store(false);
     free_model_locked();
 
     if (!g_backend_initialized) {
@@ -158,50 +241,75 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeLoadModel(
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_web4cause_offlineai_LocalModelEngine_nativeStop(
+    JNIEnv* /* env */,
+    jobject /* thiz */
+) {
+    g_stop_requested.store(true);
+}
+
+// Returns nullptr on success (or clean user stop); returns UTF-8 error bytes on failure.
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateBytes(
+Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     JNIEnv* env,
     jobject /* thiz */,
-    jstring prompt_str,
-    jint max_tokens
+    jobjectArray roles_arr,
+    jobjectArray contents_arr,
+    jint max_tokens,
+    jobject callback
 ) {
-    if (!prompt_str) {
-        return string_to_byte_array(env, "Empty prompt.");
+    if (!roles_arr || !contents_arr || !callback) {
+        return string_to_byte_array(env, "Invalid generation arguments.");
     }
-    const char* raw_prompt = env->GetStringUTFChars(prompt_str, nullptr);
-    std::string user_prompt(raw_prompt ? raw_prompt : "");
-    env->ReleaseStringUTFChars(prompt_str, raw_prompt);
+
+    const jsize count = env->GetArrayLength(roles_arr);
+    if (count <= 0 || count != env->GetArrayLength(contents_arr)) {
+        return string_to_byte_array(env, "Conversation history is empty or mismatched.");
+    }
+
+    std::vector<std::string> roles;
+    std::vector<std::string> contents;
+    roles.reserve(static_cast<size_t>(count));
+    contents.reserve(static_cast<size_t>(count));
+
+    for (jsize i = 0; i < count; ++i) {
+        auto jrole = static_cast<jstring>(env->GetObjectArrayElement(roles_arr, i));
+        auto jcontent = static_cast<jstring>(env->GetObjectArrayElement(contents_arr, i));
+        roles.push_back(jstring_to_std(env, jrole));
+        contents.push_back(jstring_to_std(env, jcontent));
+        if (jrole) env->DeleteLocalRef(jrole);
+        if (jcontent) env->DeleteLocalRef(jcontent);
+    }
+
+    jclass cb_class = env->GetObjectClass(callback);
+    jmethodID on_token_method = cb_class ? env->GetMethodID(cb_class, "onTokenBytes", "([B)V") : nullptr;
+    if (cb_class) env->DeleteLocalRef(cb_class);
+    if (!on_token_method) {
+        return string_to_byte_array(env, "Missing token callback method.");
+    }
 
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_stop_requested.store(false);
+
     if (!g_ctx || !g_model || !g_vocab || g_n_ctx <= 0) {
         return string_to_byte_array(env, "Model is not loaded.");
     }
 
     const int32_t safe_max_tokens = std::max<int32_t>(1, std::min<int32_t>(max_tokens, g_n_ctx / 2));
-    const std::string prompt = format_chat_prompt(user_prompt);
+    const int32_t max_prompt_tokens = std::max<int32_t>(1, g_n_ctx - safe_max_tokens - 1);
 
-    // Clear KV cache so multi-turn calls never collide or overflow n_ctx.
-    llama_memory_t mem = llama_get_memory(g_ctx);
-    if (mem) {
-        llama_memory_clear(mem, true);
-    }
+    // Drop oldest turns if the full multi-turn prompt exceeds context budget.
+    std::string prompt;
+    std::vector<llama_token> tokens;
+    size_t start_idx = 0;
+    while (true) {
+        std::vector<std::string> sub_roles(roles.begin() + static_cast<ptrdiff_t>(start_idx), roles.end());
+        std::vector<std::string> sub_contents(contents.begin() + static_cast<ptrdiff_t>(start_idx), contents.end());
+        prompt = format_chat_history(sub_roles, sub_contents);
 
-    std::vector<llama_token> tokens(prompt.size() + 32);
-    int32_t n_tokens = llama_tokenize(
-        g_vocab,
-        prompt.c_str(),
-        static_cast<int32_t>(prompt.size()),
-        tokens.data(),
-        static_cast<int32_t>(tokens.size()),
-        true,
-        true
-    );
-    if (n_tokens < 0) {
-        if (n_tokens == INT32_MIN) {
-            return string_to_byte_array(env, "Prompt is too long to tokenize.");
-        }
-        tokens.resize(static_cast<size_t>(-n_tokens));
-        n_tokens = llama_tokenize(
+        tokens.assign(prompt.size() + 32, 0);
+        int32_t n_tokens = llama_tokenize(
             g_vocab,
             prompt.c_str(),
             static_cast<int32_t>(prompt.size()),
@@ -210,23 +318,54 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateBytes(
             true,
             true
         );
-    }
-    if (n_tokens <= 0) {
-        return string_to_byte_array(env, "Failed to tokenize prompt.");
+        if (n_tokens < 0) {
+            if (n_tokens == INT32_MIN) {
+                return string_to_byte_array(env, "Prompt is too long to tokenize.");
+            }
+            tokens.resize(static_cast<size_t>(-n_tokens));
+            n_tokens = llama_tokenize(
+                g_vocab,
+                prompt.c_str(),
+                static_cast<int32_t>(prompt.size()),
+                tokens.data(),
+                static_cast<int32_t>(tokens.size()),
+                true,
+                true
+            );
+        }
+        if (n_tokens <= 0) {
+            return string_to_byte_array(env, "Failed to tokenize prompt.");
+        }
+        if (n_tokens <= max_prompt_tokens) {
+            tokens.resize(static_cast<size_t>(n_tokens));
+            break;
+        }
+        if (start_idx + 1 < roles.size()) {
+            // Prefer dropping a user+assistant pair so turns stay aligned.
+            start_idx = (start_idx + 2 < roles.size()) ? (start_idx + 2) : (roles.size() - 1);
+            continue;
+        }
+        // Single turn itself exceeds max_prompt_tokens: keep tail tokens.
+        const size_t keep = static_cast<size_t>(max_prompt_tokens);
+        tokens.erase(tokens.begin(), tokens.begin() + static_cast<ptrdiff_t>(n_tokens - static_cast<int32_t>(keep)));
+        tokens.resize(keep);
+        break;
     }
 
-    // Reserve room for generated tokens so decoding cannot overflow n_ctx.
-    const int32_t max_prompt_tokens = std::max<int32_t>(1, g_n_ctx - safe_max_tokens - 1);
-    if (n_tokens > max_prompt_tokens) {
-        n_tokens = max_prompt_tokens;
+    // Clear KV cache cleanly before evaluating the formatted multi-turn prompt.
+    llama_memory_t mem = llama_get_memory(g_ctx);
+    if (mem) {
+        llama_memory_clear(mem, true);
     }
-    tokens.resize(static_cast<size_t>(n_tokens));
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    // Feed prompt in chunks <= g_n_batch so long prompts never fail llama_decode.
-    for (int32_t offset = 0; offset < n_tokens; offset += g_n_batch) {
-        int32_t chunk = std::min<int32_t>(g_n_batch, n_tokens - offset);
+    const int32_t total_prompt = static_cast<int32_t>(tokens.size());
+    for (int32_t offset = 0; offset < total_prompt; offset += g_n_batch) {
+        if (g_stop_requested.load()) {
+            return nullptr;
+        }
+        int32_t chunk = std::min<int32_t>(g_n_batch, total_prompt - offset);
         llama_batch batch = llama_batch_get_one(tokens.data() + offset, chunk);
         if (llama_decode(g_ctx, batch) != 0) {
             return string_to_byte_array(env, "Error during prompt evaluation.");
@@ -238,34 +377,64 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateBytes(
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-    std::string result;
+    std::string pending;
     char buf[256];
     for (int32_t i = 0; i < safe_max_tokens; ++i) {
+        if (g_stop_requested.load()) {
+            break;
+        }
+
         llama_token tok = llama_sampler_sample(smpl, g_ctx, -1);
-        if (llama_vocab_is_eog(g_vocab, tok)) break;
+        if (llama_vocab_is_eog(g_vocab, tok)) {
+            break;
+        }
 
         int32_t n = llama_token_to_piece(g_vocab, tok, buf, static_cast<int32_t>(sizeof(buf)), 0, true);
         if (n > 0) {
-            result.append(buf, static_cast<size_t>(n));
-            if (result.find("<|im_end|>") != std::string::npos ||
-                result.find("<|endoftext|>") != std::string::npos) {
+            pending.append(buf, static_cast<size_t>(n));
+
+            size_t stop_pos = find_stop_marker(pending);
+            if (stop_pos != std::string::npos) {
+                std::string tail = pending.substr(0, stop_pos);
+                if (!tail.empty()) {
+                    emit_bytes(env, callback, on_token_method, tail);
+                }
+                pending.clear();
                 break;
+            }
+
+            size_t hold_for_marker = stop_marker_prefix_len(pending);
+            size_t safe_len = valid_utf8_prefix_len(pending);
+            size_t emit_len = (safe_len > hold_for_marker) ? (safe_len - hold_for_marker) : 0;
+            // Ensure we never emit part of a multi-byte char or potential stop marker.
+            if (emit_len > 0) {
+                if (!emit_bytes(env, callback, on_token_method, pending.substr(0, emit_len))) {
+                    break;
+                }
+                pending.erase(0, emit_len);
             }
         }
 
         llama_batch batch = llama_batch_get_one(&tok, 1);
-        if (llama_decode(g_ctx, batch) != 0) break;
+        if (llama_decode(g_ctx, batch) != 0) {
+            break;
+        }
     }
 #pragma clang diagnostic pop
 
-    llama_sampler_free(smpl);
-    strip_trailing_stop_markers(result);
-
-    if (result.empty()) {
-        result = "(No response generated. Try rephrasing your prompt.)";
+    // Flush any leftover safe bytes that were not part of a stop marker.
+    if (!pending.empty() && !g_stop_requested.load()) {
+        size_t stop_pos = find_stop_marker(pending);
+        if (stop_pos != std::string::npos) {
+            pending.resize(stop_pos);
+        }
+        if (!pending.empty()) {
+            emit_bytes(env, callback, on_token_method, pending);
+        }
     }
-    // Return raw UTF-8 bytes so invalid partial UTF-8 cannot abort ART via NewStringUTF.
-    return string_to_byte_array(env, result);
+
+    llama_sampler_free(smpl);
+    return nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -273,6 +442,7 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeRelease(
     JNIEnv* /* env */,
     jobject /* thiz */
 ) {
+    g_stop_requested.store(true);
     std::lock_guard<std::mutex> lock(g_mutex);
     free_model_locked();
 }

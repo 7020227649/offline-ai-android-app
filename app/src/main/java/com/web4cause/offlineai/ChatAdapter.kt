@@ -13,6 +13,10 @@ class ChatAdapter(
     private val messages: MutableList<ChatMessage>
 ) : RecyclerView.Adapter<ChatAdapter.MessageViewHolder>() {
 
+    companion object {
+        private const val PAYLOAD_TEXT = "text"
+    }
+
     class MessageViewHolder(val binding: ItemMessageBinding) :
         RecyclerView.ViewHolder(binding.root)
 
@@ -49,11 +53,31 @@ class ChatAdapter(
         tv.layoutParams = lp
     }
 
+    override fun onBindViewHolder(
+        holder: MessageViewHolder,
+        position: Int,
+        payloads: MutableList<Any>
+    ) {
+        if (payloads.contains(PAYLOAD_TEXT)) {
+            holder.binding.messageText.text = messages[position].text
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
     override fun getItemCount(): Int = messages.size
 
-    fun addMessage(message: ChatMessage) {
+    fun addMessage(message: ChatMessage): Int {
         messages.add(message)
-        notifyItemInserted(messages.lastIndex)
+        val idx = messages.lastIndex
+        notifyItemInserted(idx)
+        return idx
+    }
+
+    fun updateMessageText(index: Int, text: String) {
+        if (index !in messages.indices) return
+        messages[index] = messages[index].copy(text = text)
+        notifyItemChanged(index, PAYLOAD_TEXT)
     }
 
     fun clear() {

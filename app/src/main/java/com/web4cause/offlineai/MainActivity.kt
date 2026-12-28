@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.web4cause.offlineai.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,9 +21,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val messages = mutableListOf<ChatMessage>()
+    private val conversationHistory = mutableListOf<ChatMessage>()
     private lateinit var adapter: ChatAdapter
     private val engine = LocalModelEngine()
     private var isBusy = false
+    private var isGenerating = false
+    private var stopRequested = false
 
     companion object {
         private const val SMOLLM2_FILE = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
@@ -30,6 +34,7 @@ class MainActivity : AppCompatActivity() {
             "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
         private const val MIN_MODEL_BYTES = 1_000_000L
         private const val MAX_REDIRECTS = 5
+        private const val MAX_CONTEXT_TURNS = 8
     }
 
     private val pickModelLauncher =
@@ -48,9 +53,11 @@ class MainActivity : AppCompatActivity() {
         binding.chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
+        // Disable change flicker during live token streaming
+        (binding.chatRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.chatRecyclerView.adapter = adapter
 
-        addMessage(getString(R.string.welcome_message), isUser = false)
+        loadSavedChatHistory()
 
         // Clean up any leftover partial download from a previous interrupted run
         File(filesDir, "$SMOLLM2_FILE.part").delete()
@@ -71,18 +78,24 @@ class MainActivity : AppCompatActivity() {
 
         binding.clearChatButton.setOnClickListener {
             if (!isBusy) {
+                conversationHistory.clear()
                 adapter.clear()
-                addMessage(getString(R.string.welcome_message), isUser = false)
+                ChatStorage.clear(filesDir)
+                addSystemNotice(getString(R.string.welcome_message))
             }
         }
 
         binding.sendButton.setOnClickListener {
-            sendMessage()
+            if (isGenerating) {
+                requestStopGeneration()
+            } else {
+                sendMessage()
+            }
         }
 
         binding.messageInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
-                sendMessage()
+                if (!isGenerating) sendMessage()
                 true
             } else {
                 false
@@ -90,42 +103,125 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadSavedChatHistory() {
+        val saved = ChatStorage.load(filesDir)
+        if (saved.isEmpty()) {
+            addSystemNotice(getString(R.string.welcome_message))
+            return
+        }
+        conversationHistory.addAll(saved.takeLast(MAX_CONTEXT_TURNS))
+        for (msg in saved) {
+            adapter.addMessage(msg)
+        }
+        binding.chatRecyclerView.scrollToPosition(messages.lastIndex)
+    }
+
+    private fun persistChatHistory() {
+        // Persist the actual conversation messages in order
+        val snapshot = conversationHistory.toList()
+        lifecycleScope.launch(Dispatchers.IO) {
+            ChatStorage.save(filesDir, snapshot)
+        }
+    }
+
     private fun setBusy(busy: Boolean) {
         isBusy = busy
         binding.downloadModelButton.isEnabled = !busy
         binding.loadModelButton.isEnabled = !busy
-        binding.sendButton.isEnabled = !busy
         binding.clearChatButton.isEnabled = !busy
+        binding.sendButton.isEnabled = !busy || isGenerating
+    }
+
+    private fun setGenerating(generating: Boolean) {
+        isGenerating = generating
+        isBusy = generating
+        binding.downloadModelButton.isEnabled = !generating
+        binding.loadModelButton.isEnabled = !generating
+        binding.clearChatButton.isEnabled = !generating
+        binding.sendButton.isEnabled = true
+        binding.sendButton.text = getString(if (generating) R.string.stop else R.string.send)
+    }
+
+    private fun requestStopGeneration() {
+        if (!isGenerating || stopRequested) return
+        stopRequested = true
+        binding.sendButton.isEnabled = false
+        binding.statusText.text = getString(R.string.status_stopping)
+        engine.stopGeneration()
     }
 
     private fun sendMessage() {
-        if (isBusy) return
+        if (isBusy || isGenerating) return
         val text = binding.messageInput.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
 
         if (!engine.isModelLoaded()) {
-            addMessage("No model loaded yet. Tap Get SmolLM2 or Load GGUF first.", isUser = false)
+            addSystemNotice("No model loaded yet. Tap Get SmolLM2 or Load GGUF first.")
             return
         }
 
         binding.messageInput.setText("")
-        addMessage(text, isUser = true)
-        setBusy(true)
+        val userMsg = ChatMessage(text = text, isUser = true)
+        conversationHistory.add(userMsg)
+        addChatBubble(userMsg)
+
+        val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
+        val contextSnapshot = conversationHistory.takeLast(MAX_CONTEXT_TURNS)
+
+        stopRequested = false
+        setGenerating(true)
         binding.statusText.text = getString(R.string.status_thinking)
 
+        val buffer = StringBuilder()
+
         lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) {
-                runCatching { engine.generate(text) }
-                    .getOrElse { "Error generating reply: ${it.message}" }
+            val result = withContext(Dispatchers.IO) {
+                engine.generateStream(contextSnapshot, maxTokens = 256) { chunk ->
+                    buffer.append(chunk)
+                    val snapshotText = buffer.toString()
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            adapter.updateMessageText(assistantIdx, snapshotText)
+                            binding.chatRecyclerView.scrollToPosition(assistantIdx)
+                        }
+                    }
+                }
             }
-            addMessage(reply, isUser = false)
+
+            val finalReply = buffer.toString().trim()
+            result.onSuccess {
+                val displayText = when {
+                    finalReply.isNotEmpty() && stopRequested -> "$finalReply\n[Stopped]"
+                    finalReply.isNotEmpty() -> finalReply
+                    stopRequested -> "[Stopped]"
+                    else -> "(No response generated. Try rephrasing your prompt.)"
+                }
+                adapter.updateMessageText(assistantIdx, displayText)
+                if (finalReply.isNotEmpty()) {
+                    conversationHistory.add(ChatMessage(text = finalReply, isUser = false))
+                } else {
+                    // Remove unanswered user turn if nothing was produced
+                    if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
+                        conversationHistory.removeAt(conversationHistory.lastIndex)
+                    }
+                }
+                persistChatHistory()
+            }.onFailure { err ->
+                adapter.updateMessageText(assistantIdx, "Error: ${err.message}")
+                if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
+                    conversationHistory.removeAt(conversationHistory.lastIndex)
+                }
+                persistChatHistory()
+            }
+
+            stopRequested = false
             val modelName = engine.currentModelName()
             binding.statusText.text = if (modelName != null) {
                 getString(R.string.status_ready, modelName)
             } else {
                 getString(R.string.status_no_model)
             }
-            setBusy(false)
+            setGenerating(false)
         }
     }
 
@@ -212,7 +308,7 @@ class MainActivity : AppCompatActivity() {
             }.onFailure { err ->
                 temp.delete()
                 binding.statusText.text = getString(R.string.status_no_model)
-                addMessage("Download failed: ${err.message}", isUser = false)
+                addSystemNotice("Download failed: ${err.message}")
                 setBusy(false)
             }
         }
@@ -254,7 +350,7 @@ class MainActivity : AppCompatActivity() {
                 loadLocalFile(file)
             }.onFailure { err ->
                 binding.statusText.text = getString(R.string.status_no_model)
-                addMessage("Import failed: ${err.message}", isUser = false)
+                addSystemNotice("Import failed: ${err.message}")
                 setBusy(false)
             }
         }
@@ -267,10 +363,10 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) { engine.loadModel(file) }
             result.onSuccess { name ->
                 binding.statusText.text = getString(R.string.status_ready, name)
-                addMessage("Loaded model: $name", isUser = false)
+                addSystemNotice("Loaded model: $name")
             }.onFailure { err ->
                 binding.statusText.text = getString(R.string.status_no_model)
-                addMessage("Error loading model: ${err.message}", isUser = false)
+                addSystemNotice("Error loading model: ${err.message}")
             }
             setBusy(false)
         }
@@ -285,9 +381,15 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
     }
 
-    private fun addMessage(text: String, isUser: Boolean) {
-        adapter.addMessage(ChatMessage(text, isUser))
-        binding.chatRecyclerView.scrollToPosition(messages.lastIndex)
+    private fun addChatBubble(message: ChatMessage): Int {
+        val idx = adapter.addMessage(message)
+        binding.chatRecyclerView.scrollToPosition(idx)
+        return idx
+    }
+
+    private fun addSystemNotice(text: String) {
+        val idx = adapter.addMessage(ChatMessage(text = text, isUser = false))
+        binding.chatRecyclerView.scrollToPosition(idx)
     }
 
     override fun onDestroy() {
