@@ -6,4 +6,8 @@
         <item name="android:windowBackground">@color/surface_bg</item>
         <item name="android:statusBarColor">@color/surface_card</item>
     </style>
+
+    <style name="Theme.OfflineAi.Splash" parent="Theme.OfflineAi">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+    </style>
 </resources>

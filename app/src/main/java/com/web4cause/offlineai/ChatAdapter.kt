@@ -10,7 +10,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.web4cause.offlineai.databinding.ItemMessageBinding
 
 class ChatAdapter(
-    private val messages: MutableList<ChatMessage>
+    private val messages: MutableList<ChatMessage>,
+    private val onMessageLongClick: (ChatMessage, Int) -> Unit = { _, _ -> }
 ) : RecyclerView.Adapter<ChatAdapter.MessageViewHolder>() {
 
     companion object {
@@ -51,6 +52,14 @@ class ChatAdapter(
         val lp = tv.layoutParams as FrameLayout.LayoutParams
         lp.gravity = if (msg.isUser) Gravity.END else Gravity.START
         tv.layoutParams = lp
+
+        tv.setOnLongClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                onMessageLongClick(messages[pos], pos)
+            }
+            true
+        }
     }
 
     override fun onBindViewHolder(
@@ -66,6 +75,8 @@ class ChatAdapter(
     }
 
     override fun getItemCount(): Int = messages.size
+
+    fun messageAt(index: Int): ChatMessage? = messages.getOrNull(index)
 
     fun addMessage(message: ChatMessage): Int {
         messages.add(message)

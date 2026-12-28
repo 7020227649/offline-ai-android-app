@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer offline ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+        android:strokeColor="#60A5FA"
+        android:strokeWidth="4.5" />
+    <!-- Central AI spark diamond -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,32 L60,48 L76,54 L60,60 L54,76 L48,60 L32,54 L48,48 Z" />
+    <!-- Accent node dots -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M34,34 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M74,74 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+</vector>

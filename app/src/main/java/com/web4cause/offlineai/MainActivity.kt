@@ -1,5 +1,9 @@
 package com.web4cause.offlineai
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -11,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -51,12 +56,16 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Switch from splash launch theme to main app theme immediately
+        setTheme(R.style.Theme_OfflineAi)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         settings = AppSettings(this)
 
-        adapter = ChatAdapter(messages)
+        adapter = ChatAdapter(messages) { message, position ->
+            showMessageActions(message, position)
+        }
         binding.chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
@@ -339,9 +348,9 @@ class MainActivity : AppCompatActivity() {
         engine.stopGeneration()
     }
 
-    private fun sendMessage() {
+    private fun sendMessage(overrideText: String? = null) {
         if (isBusy || isGenerating) return
-        val text = binding.messageInput.text?.toString()?.trim().orEmpty()
+        val text = (overrideText ?: binding.messageInput.text?.toString().orEmpty()).trim()
         if (text.isEmpty()) return
 
         if (!engine.isModelLoaded()) {
@@ -349,7 +358,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        binding.messageInput.setText("")
+        if (overrideText == null) {
+            binding.messageInput.setText("")
+        }
         val userMsg = ChatMessage(text = text, isUser = true)
         conversationHistory.add(userMsg)
         addChatBubble(userMsg)
@@ -561,6 +572,47 @@ class MainActivity : AppCompatActivity() {
             }
             setBusy(false)
         }
+    }
+
+    private fun showMessageActions(message: ChatMessage, position: Int) {
+        val retryPrompt: String? = if (message.isUser) {
+            message.text
+        } else {
+            // Find the nearest preceding user prompt for Retry
+            (position - 1 downTo 0)
+                .mapNotNull { adapter.messageAt(it) }
+                .firstOrNull { it.isUser }
+                ?.text
+        }
+
+        val options = mutableListOf("Copy", "Share")
+        if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
+            options.add("Retry")
+        }
+
+        AlertDialog.Builder(this)
+            .setItems(options.toTypedArray()) { _, which ->
+                when (options[which]) {
+                    "Copy" -> {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Offline Ai", message.text))
+                        Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                    }
+                    "Share" -> {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, message.text)
+                        }
+                        startActivity(Intent.createChooser(sendIntent, "Share message"))
+                    }
+                    "Retry" -> {
+                        if (!retryPrompt.isNullOrBlank()) {
+                            sendMessage(overrideText = retryPrompt)
+                        }
+                    }
+                }
+            }
+            .show()
     }
 
     private fun queryDisplayName(uri: Uri): String? {
