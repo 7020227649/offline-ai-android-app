@@ -3,8 +3,16 @@ package com.web4cause.offlineai
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.LayoutInflater
+import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -16,10 +24,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var settings: AppSettings
     private val messages = mutableListOf<ChatMessage>()
     private val conversationHistory = mutableListOf<ChatMessage>()
     private lateinit var adapter: ChatAdapter
@@ -29,10 +39,6 @@ class MainActivity : AppCompatActivity() {
     private var stopRequested = false
 
     companion object {
-        private const val SMOLLM2_FILE = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
-        private const val SMOLLM2_URL =
-            "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
-        private const val MIN_MODEL_BYTES = 1_000_000L
         private const val MAX_REDIRECTS = 5
         private const val MAX_CONTEXT_TURNS = 8
     }
@@ -48,32 +54,29 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        settings = AppSettings(this)
 
         adapter = ChatAdapter(messages)
         binding.chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
-        // Disable change flicker during live token streaming
         (binding.chatRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.chatRecyclerView.adapter = adapter
 
         loadSavedChatHistory()
+        cleanupPartFiles()
+        autoLoadLastModel()
 
-        // Clean up any leftover partial download from a previous interrupted run
-        File(filesDir, "$SMOLLM2_FILE.part").delete()
-
-        // Auto-load SmolLM2 if a complete cached copy exists
-        val cachedModel = File(filesDir, SMOLLM2_FILE)
-        if (cachedModel.exists() && cachedModel.length() >= MIN_MODEL_BYTES) {
-            loadLocalFile(cachedModel)
-        }
-
-        binding.downloadModelButton.setOnClickListener {
-            if (!isBusy) downloadSmolLM2()
+        binding.modelsButton.setOnClickListener {
+            if (!isBusy) showModelsDialog()
         }
 
         binding.loadModelButton.setOnClickListener {
             if (!isBusy) pickModelLauncher.launch(arrayOf("*/*"))
+        }
+
+        binding.settingsButton.setOnClickListener {
+            if (!isBusy) showSettingsDialog()
         }
 
         binding.clearChatButton.setOnClickListener {
@@ -103,6 +106,191 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun cleanupPartFiles() {
+        filesDir.listFiles()
+            .orEmpty()
+            .filter { it.isFile && it.name.endsWith(".part") }
+            .forEach { it.delete() }
+    }
+
+    private fun autoLoadLastModel() {
+        val last = settings.lastModelFile
+        val preferred = if (!last.isNullOrBlank()) File(filesDir, last) else null
+        val target = when {
+            preferred != null && preferred.exists() && preferred.length() >= ModelCatalog.MIN_MODEL_BYTES -> preferred
+            else -> ModelCatalog.downloadedFiles(filesDir).firstOrNull()
+        }
+        if (target != null) {
+            loadLocalFile(target)
+        }
+    }
+
+    private fun showModelsDialog() {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_models, null)
+        val summaryText = dialogView.findViewById<TextView>(R.id.storageSummaryText)
+        val container = dialogView.findViewById<LinearLayout>(R.id.modelsContainer)
+
+        val totalBytes = ModelCatalog.totalStorageBytes(filesDir)
+        summaryText.text = "Storage used: ${ModelCatalog.formatBytes(totalBytes)}"
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.models_button)
+            .setView(dialogView)
+            .setNegativeButton("Close", null)
+            .create()
+
+        val activeFile = engine.currentModelName()
+        val specs = ModelCatalog.allAvailable(filesDir)
+
+        for (spec in specs) {
+            val itemView = LayoutInflater.from(this).inflate(R.layout.item_model, container, false)
+            val nameText = itemView.findViewById<TextView>(R.id.modelNameText)
+            val subtitleText = itemView.findViewById<TextView>(R.id.modelSubtitleText)
+            val metaText = itemView.findViewById<TextView>(R.id.modelMetaText)
+            val primaryBtn = itemView.findViewById<Button>(R.id.modelPrimaryButton)
+            val deleteBtn = itemView.findViewById<Button>(R.id.modelDeleteButton)
+
+            val file = File(filesDir, spec.fileName)
+            val isDownloaded = file.exists() && file.length() >= ModelCatalog.MIN_MODEL_BYTES
+            val isActive = isDownloaded && spec.fileName == activeFile
+
+            nameText.text = if (isActive) "${spec.displayName}  •  Active" else spec.displayName
+            subtitleText.text = spec.subtitle
+            metaText.text = if (isDownloaded) {
+                "Downloaded • ${ModelCatalog.formatBytes(file.length())}"
+            } else {
+                "Download size • ~${ModelCatalog.formatBytes(spec.approxSizeBytes)}"
+            }
+
+            if (isActive) {
+                primaryBtn.text = getString(R.string.loaded_badge)
+                primaryBtn.isEnabled = false
+            } else if (isDownloaded) {
+                primaryBtn.text = getString(R.string.load_button)
+                primaryBtn.isEnabled = true
+                primaryBtn.setOnClickListener {
+                    dialog.dismiss()
+                    loadLocalFile(file)
+                }
+            } else if (spec.downloadUrl != null) {
+                primaryBtn.text = getString(R.string.download_button)
+                primaryBtn.isEnabled = true
+                primaryBtn.setOnClickListener {
+                    dialog.dismiss()
+                    downloadModel(spec)
+                }
+            } else {
+                primaryBtn.visibility = View.GONE
+            }
+
+            if (isDownloaded) {
+                deleteBtn.visibility = View.VISIBLE
+                deleteBtn.setOnClickListener {
+                    dialog.dismiss()
+                    confirmDeleteModel(spec, file, isActive)
+                }
+            } else {
+                deleteBtn.visibility = View.GONE
+            }
+
+            container.addView(itemView)
+        }
+
+        dialog.show()
+    }
+
+    private fun confirmDeleteModel(spec: ModelSpec, file: File, isActive: Boolean) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${spec.displayName}?")
+            .setMessage("This frees ${ModelCatalog.formatBytes(file.length())} of storage on your phone.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                if (isActive) {
+                    engine.release()
+                    binding.statusText.text = getString(R.string.status_no_model)
+                }
+                if (settings.lastModelFile == file.name) {
+                    settings.lastModelFile = null
+                }
+                val deleted = file.delete()
+                if (deleted) {
+                    addSystemNotice("Deleted model: ${spec.displayName}")
+                } else {
+                    addSystemNotice("Could not delete ${spec.displayName}")
+                }
+            }
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        val current = settings.loadGenerationConfig()
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
+
+        val tempLabel = view.findViewById<TextView>(R.id.tempLabel)
+        val tempSeekBar = view.findViewById<SeekBar>(R.id.tempSeekBar)
+        val maxTokensLabel = view.findViewById<TextView>(R.id.maxTokensLabel)
+        val maxTokensSeekBar = view.findViewById<SeekBar>(R.id.maxTokensSeekBar)
+        val systemPromptInput = view.findViewById<EditText>(R.id.systemPromptInput)
+
+        var selectedTemp = current.temperature
+        var selectedMaxTokens = current.maxTokens
+
+        fun updateLabels() {
+            tempLabel.text = String.format(Locale.US, "Temperature: %.1f (0.0 = focused, 1.5 = creative)", selectedTemp)
+            maxTokensLabel.text = "Max reply tokens: $selectedMaxTokens"
+        }
+
+        tempSeekBar.progress = (selectedTemp * 10).toInt().coerceIn(0, 15)
+        maxTokensSeekBar.progress = ((selectedMaxTokens - 64) / 64).coerceIn(0, 15)
+        systemPromptInput.setText(current.systemPrompt)
+        updateLabels()
+
+        tempSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                selectedTemp = progress / 10.0f
+                updateLabels()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        maxTokensSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                selectedMaxTokens = 64 + progress * 64
+                updateLabels()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_button)
+            .setView(view)
+            .setNeutralButton("Reset") { _, _ ->
+                settings.saveGenerationConfig(GenerationConfig())
+                addSystemNotice("Settings reset to defaults.")
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                settings.saveGenerationConfig(
+                    GenerationConfig(
+                        temperature = selectedTemp,
+                        maxTokens = selectedMaxTokens,
+                        systemPrompt = systemPromptInput.text?.toString().orEmpty()
+                    )
+                )
+                addSystemNotice(
+                    String.format(
+                        Locale.US,
+                        "Saved settings (temp=%.1f, maxTokens=%d)",
+                        selectedTemp,
+                        selectedMaxTokens
+                    )
+                )
+            }
+            .show()
+    }
+
     private fun loadSavedChatHistory() {
         val saved = ChatStorage.load(filesDir)
         if (saved.isEmpty()) {
@@ -117,7 +305,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun persistChatHistory() {
-        // Persist the actual conversation messages in order
         val snapshot = conversationHistory.toList()
         lifecycleScope.launch(Dispatchers.IO) {
             ChatStorage.save(filesDir, snapshot)
@@ -126,8 +313,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun setBusy(busy: Boolean) {
         isBusy = busy
-        binding.downloadModelButton.isEnabled = !busy
+        binding.modelsButton.isEnabled = !busy
         binding.loadModelButton.isEnabled = !busy
+        binding.settingsButton.isEnabled = !busy
         binding.clearChatButton.isEnabled = !busy
         binding.sendButton.isEnabled = !busy || isGenerating
     }
@@ -135,8 +323,9 @@ class MainActivity : AppCompatActivity() {
     private fun setGenerating(generating: Boolean) {
         isGenerating = generating
         isBusy = generating
-        binding.downloadModelButton.isEnabled = !generating
+        binding.modelsButton.isEnabled = !generating
         binding.loadModelButton.isEnabled = !generating
+        binding.settingsButton.isEnabled = !generating
         binding.clearChatButton.isEnabled = !generating
         binding.sendButton.isEnabled = true
         binding.sendButton.text = getString(if (generating) R.string.stop else R.string.send)
@@ -156,7 +345,7 @@ class MainActivity : AppCompatActivity() {
         if (text.isEmpty()) return
 
         if (!engine.isModelLoaded()) {
-            addSystemNotice("No model loaded yet. Tap Get SmolLM2 or Load GGUF first.")
+            addSystemNotice("No model loaded yet. Tap Models to download or load one first.")
             return
         }
 
@@ -167,6 +356,7 @@ class MainActivity : AppCompatActivity() {
 
         val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
         val contextSnapshot = conversationHistory.takeLast(MAX_CONTEXT_TURNS)
+        val genConfig = settings.loadGenerationConfig()
 
         stopRequested = false
         setGenerating(true)
@@ -176,7 +366,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                engine.generateStream(contextSnapshot, maxTokens = 256) { chunk ->
+                engine.generateStream(contextSnapshot, genConfig) { chunk ->
                     buffer.append(chunk)
                     val snapshotText = buffer.toString()
                     runOnUiThread {
@@ -200,7 +390,6 @@ class MainActivity : AppCompatActivity() {
                 if (finalReply.isNotEmpty()) {
                     conversationHistory.add(ChatMessage(text = finalReply, isUser = false))
                 } else {
-                    // Remove unanswered user turn if nothing was produced
                     if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
                         conversationHistory.removeAt(conversationHistory.lastIndex)
                     }
@@ -252,16 +441,17 @@ class MainActivity : AppCompatActivity() {
         error("Too many redirects")
     }
 
-    private fun downloadSmolLM2() {
-        val dest = File(filesDir, SMOLLM2_FILE)
-        val temp = File(filesDir, "$SMOLLM2_FILE.part")
+    private fun downloadModel(spec: ModelSpec) {
+        val url = spec.downloadUrl ?: return
+        val dest = File(filesDir, spec.fileName)
+        val temp = File(filesDir, "${spec.fileName}.part")
         setBusy(true)
-        binding.statusText.text = "Downloading SmolLM2-135M…"
+        binding.statusText.text = "Downloading ${spec.displayName}…"
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val conn = openWithRedirects(SMOLLM2_URL)
+                    val conn = openWithRedirects(url)
                     try {
                         val total = conn.contentLengthLong
                         var downloaded = 0L
@@ -281,7 +471,7 @@ class MainActivity : AppCompatActivity() {
                                             lastPct = pct
                                             withContext(Dispatchers.Main) {
                                                 binding.statusText.text =
-                                                    "Downloading SmolLM2-135M… $pct%"
+                                                    "Downloading ${spec.displayName}… $pct%"
                                             }
                                         }
                                     }
@@ -289,7 +479,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        if (downloaded < MIN_MODEL_BYTES || (total > 0 && downloaded < total)) {
+                        if (downloaded < ModelCatalog.MIN_MODEL_BYTES || (total > 0 && downloaded < total)) {
                             error("Incomplete download ($downloaded bytes)")
                         }
                         if (dest.exists()) dest.delete()
@@ -333,7 +523,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    if (temp.length() < MIN_MODEL_BYTES) {
+                    if (temp.length() < ModelCatalog.MIN_MODEL_BYTES) {
                         temp.delete()
                         error("Selected file is too small to be a valid GGUF model")
                     }
@@ -362,6 +552,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { engine.loadModel(file) }
             result.onSuccess { name ->
+                settings.lastModelFile = name
                 binding.statusText.text = getString(R.string.status_ready, name)
                 addSystemNotice("Loaded model: $name")
             }.onFailure { err ->

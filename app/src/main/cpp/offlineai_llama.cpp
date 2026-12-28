@@ -23,7 +23,7 @@ const llama_vocab* g_vocab = nullptr;
 int32_t g_n_ctx = 0;
 int32_t g_n_batch = 512;
 
-constexpr const char* kSystemPrompt =
+constexpr const char* kDefaultSystemPrompt =
     "You are Offline Ai, a helpful, concise assistant by web4cause.com.";
 
 constexpr const char* kStopMarkers[] = {
@@ -68,7 +68,6 @@ std::string jstring_to_std(JNIEnv* env, jstring jstr) {
     return out;
 }
 
-// Returns the number of bytes from the start of s that form complete UTF-8 code points.
 size_t valid_utf8_prefix_len(const std::string& s) {
     size_t i = 0;
     const size_t n = s.size();
@@ -84,18 +83,16 @@ size_t valid_utf8_prefix_len(const std::string& s) {
         } else if ((c & 0xF8) == 0xF0) {
             seq_len = 4;
         } else {
-            // Invalid leading byte; emit it so decoding replaces it rather than stalling.
             seq_len = 1;
         }
         if (i + seq_len > n) {
-            break; // Incomplete trailing UTF-8 sequence; wait for more bytes.
+            break;
         }
         i += seq_len;
     }
     return i;
 }
 
-// Returns length of longest suffix of s that is a prefix of any stop marker.
 size_t stop_marker_prefix_len(const std::string& s) {
     size_t best = 0;
     for (const char* marker : kStopMarkers) {
@@ -111,7 +108,6 @@ size_t stop_marker_prefix_len(const std::string& s) {
     return best;
 }
 
-// Finds earliest full stop marker in s; returns std::string::npos if none.
 size_t find_stop_marker(const std::string& s) {
     size_t earliest = std::string::npos;
     for (const char* marker : kStopMarkers) {
@@ -137,12 +133,16 @@ bool emit_bytes(JNIEnv* env, jobject callback, jmethodID on_token_method, const 
 }
 
 std::string format_chat_history(
+    const std::string& system_prompt,
     const std::vector<std::string>& roles,
     const std::vector<std::string>& contents
 ) {
+    const std::string effective_system =
+        system_prompt.empty() ? std::string(kDefaultSystemPrompt) : system_prompt;
+
     std::vector<llama_chat_message> msgs;
     msgs.reserve(roles.size() + 1);
-    msgs.push_back({ "system", kSystemPrompt });
+    msgs.push_back({ "system", effective_system.c_str() });
     for (size_t i = 0; i < roles.size(); ++i) {
         msgs.push_back({ roles[i].c_str(), contents[i].c_str() });
     }
@@ -254,8 +254,10 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     JNIEnv* env,
     jobject /* thiz */,
+    jstring system_prompt_str,
     jobjectArray roles_arr,
     jobjectArray contents_arr,
+    jfloat temperature,
     jint max_tokens,
     jobject callback
 ) {
@@ -267,6 +269,8 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     if (count <= 0 || count != env->GetArrayLength(contents_arr)) {
         return string_to_byte_array(env, "Conversation history is empty or mismatched.");
     }
+
+    const std::string system_prompt = jstring_to_std(env, system_prompt_str);
 
     std::vector<std::string> roles;
     std::vector<std::string> contents;
@@ -298,6 +302,7 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
 
     const int32_t safe_max_tokens = std::max<int32_t>(1, std::min<int32_t>(max_tokens, g_n_ctx / 2));
     const int32_t max_prompt_tokens = std::max<int32_t>(1, g_n_ctx - safe_max_tokens - 1);
+    const float safe_temp = std::max(0.0f, std::min(2.0f, static_cast<float>(temperature)));
 
     // Drop oldest turns if the full multi-turn prompt exceeds context budget.
     std::string prompt;
@@ -306,7 +311,7 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     while (true) {
         std::vector<std::string> sub_roles(roles.begin() + static_cast<ptrdiff_t>(start_idx), roles.end());
         std::vector<std::string> sub_contents(contents.begin() + static_cast<ptrdiff_t>(start_idx), contents.end());
-        prompt = format_chat_history(sub_roles, sub_contents);
+        prompt = format_chat_history(system_prompt, sub_roles, sub_contents);
 
         tokens.assign(prompt.size() + 32, 0);
         int32_t n_tokens = llama_tokenize(
@@ -341,18 +346,15 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
             break;
         }
         if (start_idx + 1 < roles.size()) {
-            // Prefer dropping a user+assistant pair so turns stay aligned.
             start_idx = (start_idx + 2 < roles.size()) ? (start_idx + 2) : (roles.size() - 1);
             continue;
         }
-        // Single turn itself exceeds max_prompt_tokens: keep tail tokens.
         const size_t keep = static_cast<size_t>(max_prompt_tokens);
         tokens.erase(tokens.begin(), tokens.begin() + static_cast<ptrdiff_t>(n_tokens - static_cast<int32_t>(keep)));
         tokens.resize(keep);
         break;
     }
 
-    // Clear KV cache cleanly before evaluating the formatted multi-turn prompt.
     llama_memory_t mem = llama_get_memory(g_ctx);
     if (mem) {
         llama_memory_clear(mem, true);
@@ -373,9 +375,13 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     }
 
     llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    if (safe_temp <= 0.05f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(safe_temp));
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    }
 
     std::string pending;
     char buf[256];
@@ -406,7 +412,6 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
             size_t hold_for_marker = stop_marker_prefix_len(pending);
             size_t safe_len = valid_utf8_prefix_len(pending);
             size_t emit_len = (safe_len > hold_for_marker) ? (safe_len - hold_for_marker) : 0;
-            // Ensure we never emit part of a multi-byte char or potential stop marker.
             if (emit_len > 0) {
                 if (!emit_bytes(env, callback, on_token_method, pending.substr(0, emit_len))) {
                     break;
@@ -422,7 +427,6 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
     }
 #pragma clang diagnostic pop
 
-    // Flush any leftover safe bytes that were not part of a stop marker.
     if (!pending.empty() && !g_stop_requested.load()) {
         size_t stop_pos = find_stop_marker(pending);
         if (stop_pos != std::string::npos) {

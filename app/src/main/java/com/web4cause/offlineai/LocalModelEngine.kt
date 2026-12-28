@@ -4,8 +4,7 @@ import java.io.File
 
 /**
  * Thread-safe offline inference wrapper for tiny GGUF models
- * (e.g. SmolLM2-135M-Instruct-Q4_K_M.gguf) with token streaming,
- * cancellation, and multi-turn conversation support.
+ * with token streaming, cancellation, multi-turn memory, and tuning parameters.
  */
 class LocalModelEngine {
 
@@ -37,7 +36,7 @@ class LocalModelEngine {
     fun isNativeReady(): Boolean = nativeAvailable
 
     fun loadModel(modelFile: File): Result<String> = synchronized(lock) {
-        if (!modelFile.exists() || !modelFile.canRead() || modelFile.length() < 1_000_000L) {
+        if (!modelFile.exists() || !modelFile.canRead() || modelFile.length() < ModelCatalog.MIN_MODEL_BYTES) {
             return Result.failure(
                 IllegalArgumentException("Model file is missing or incomplete: ${modelFile.name}")
             )
@@ -59,17 +58,13 @@ class LocalModelEngine {
         }
     }
 
-    /**
-     * Streams tokens for the provided conversation turns (oldest -> newest).
-     * Call [stopGeneration] from any thread to cancel mid-reply without blocking.
-     */
     fun generateStream(
         history: List<ChatMessage>,
-        maxTokens: Int = 256,
+        config: GenerationConfig,
         onToken: (String) -> Unit
     ): Result<Unit> = synchronized(lock) {
         if (loadedModelName == null) {
-            return Result.failure(IllegalStateException("Please tap Get SmolLM2 or Load GGUF first."))
+            return Result.failure(IllegalStateException("Please tap Models to download or load a model first."))
         }
         if (!nativeAvailable) {
             return Result.failure(
@@ -83,7 +78,14 @@ class LocalModelEngine {
         val roles = Array(history.size) { i -> if (history[i].isUser) "user" else "assistant" }
         val contents = Array(history.size) { i -> history[i].text }
 
-        val errBytes = nativeGenerateStream(roles, contents, maxTokens, TokenBridge(onToken))
+        val errBytes = nativeGenerateStream(
+            systemPrompt = config.systemPrompt,
+            roles = roles,
+            contents = contents,
+            temperature = config.temperature,
+            maxTokens = config.maxTokens,
+            callback = TokenBridge(onToken)
+        )
         return if (errBytes == null) {
             Result.success(Unit)
         } else {
@@ -113,8 +115,10 @@ class LocalModelEngine {
 
     private external fun nativeLoadModel(path: String, nThreads: Int, nCtx: Int): Boolean
     private external fun nativeGenerateStream(
+        systemPrompt: String,
         roles: Array<String>,
         contents: Array<String>,
+        temperature: Float,
         maxTokens: Int,
         callback: TokenBridge
     ): ByteArray?

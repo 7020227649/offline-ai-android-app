@@ -1,0 +1,53 @@
+package com.web4cause.offlineai
+
+import android.content.Context
+
+data class GenerationConfig(
+    val temperature: Float = AppSettings.DEFAULT_TEMPERATURE,
+    val maxTokens: Int = AppSettings.DEFAULT_MAX_TOKENS,
+    val systemPrompt: String = AppSettings.DEFAULT_SYSTEM_PROMPT
+)
+
+class AppSettings(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    companion object {
+        private const val PREFS_NAME = "offline_ai_prefs"
+        private const val KEY_TEMP = "temperature"
+        private const val KEY_MAX_TOKENS = "max_tokens"
+        private const val KEY_SYSTEM_PROMPT = "system_prompt"
+        private const val KEY_LAST_MODEL = "last_model_file"
+
+        const val DEFAULT_TEMPERATURE = 0.7f
+        const val DEFAULT_MAX_TOKENS = 256
+        const val DEFAULT_SYSTEM_PROMPT =
+            "You are Offline Ai, a helpful, concise assistant by web4cause.com."
+    }
+
+    fun loadGenerationConfig(): GenerationConfig = GenerationConfig(
+        temperature = prefs.getFloat(KEY_TEMP, DEFAULT_TEMPERATURE).coerceIn(0.0f, 1.5f),
+        maxTokens = prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS).coerceIn(64, 1024),
+        systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { DEFAULT_SYSTEM_PROMPT }
+    )
+
+    fun saveGenerationConfig(config: GenerationConfig) {
+        prefs.edit()
+            .putFloat(KEY_TEMP, config.temperature.coerceIn(0.0f, 1.5f))
+            .putInt(KEY_MAX_TOKENS, config.maxTokens.coerceIn(64, 1024))
+            .putString(
+                KEY_SYSTEM_PROMPT,
+                config.systemPrompt.trim().ifEmpty { DEFAULT_SYSTEM_PROMPT }
+            )
+            .apply()
+    }
+
+    var lastModelFile: String?
+        get() = prefs.getString(KEY_LAST_MODEL, null)
+        set(value) {
+            prefs.edit().putString(KEY_LAST_MODEL, value).apply()
+        }
+}

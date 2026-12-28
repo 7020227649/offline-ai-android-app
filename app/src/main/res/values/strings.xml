@@ -2,15 +2,21 @@
 <resources>
     <string name="app_name">Offline Ai</string>
     <string name="company_name">web4cause.com</string>
-    <string name="load_model">Load GGUF</string>
-    <string name="download_model">Get SmolLM2</string>
+    <string name="models_button">Models</string>
+    <string name="import_button">Import</string>
+    <string name="settings_button">Settings</string>
     <string name="clear_chat">Clear</string>
+    <string name="delete_model">Delete</string>
+    <string name="download_button">Download</string>
+    <string name="load_button">Load</string>
+    <string name="loaded_badge">Active</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="hint_message">Ask Offline Ai…</string>
-    <string name="status_no_model">No model loaded • Tap Get SmolLM2</string>
+    <string name="status_no_model">No model loaded • Tap Models</string>
     <string name="status_thinking">Thinking…</string>
     <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
-    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Get SmolLM2 (or Load GGUF) to chat completely offline on Android 10+.</string>
+    <string name="system_prompt_label">System Prompt</string>
+    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to download SmolLM2-135M, Qwen2.5-0.5B, or Qwen2.5-1.5B (or Import your own .gguf) to chat completely offline on Android 10+.</string>
 </resources>
