@@ -11,9 +11,14 @@
     <string name="load_button">Load</string>
     <string name="loaded_badge">Active</string>
     <string name="attach_image_button">+ Image</string>
+    <string name="docs_button">Docs</string>
+    <string name="memory_button">Memory</string>
+    <string name="voice_button">Mic</string>
     <string name="attached_image_desc">Attached image</string>
     <string name="web_search_on">Web: ON</string>
     <string name="web_search_off">Web: OFF</string>
+    <string name="think_on">Think: ON</string>
+    <string name="think_off">Think: OFF</string>
     <string name="mind_map_button">Mind Map</string>
     <string name="mind_map_title">Mind Map Studio</string>
     <string name="mind_map_hint_status">Pinch to zoom • Drag to pan • Tap a node to work on it</string>
@@ -36,11 +41,12 @@
     <string name="stop">Stop</string>
     <string name="hint_message">Ask Offline Ai…</string>
     <string name="status_no_model">No model loaded • Tap Models</string>
-    <string name="status_searching">Searching the web…</string>
+    <string name="status_searching">Searching &amp; reading web…</string>
     <string name="status_reading_image">Reading image (OCR)…</string>
+    <string name="status_reading_doc">Indexing document…</string>
     <string name="status_thinking">Thinking…</string>
     <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
     <string name="system_prompt_label">System Prompt</string>
-    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to load a local GGUF model, attach images (offline OCR), toggle Web: ON for live search, open Mind Map, or tap PPT to create PowerPoint decks.</string>
+    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTry:\n• Math &amp; date/time (exact instant answers)\n• \"Make a mind map of ...\" or \"Create a ppt on ...\"\n• \"Remember that ...\" (long-term Memory)\n• Docs (local PDF/TXT RAG), + Image (OCR), Web, Think, and Mic!</string>
 </resources>

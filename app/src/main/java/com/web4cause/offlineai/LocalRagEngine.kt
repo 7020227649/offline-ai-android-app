@@ -1,0 +1,225 @@
+package com.web4cause.offlineai
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import kotlin.math.ln
+
+data class RagDocMeta(
+    val id: String,
+    val name: String,
+    val chunkCount: Int,
+    val charCount: Int
+)
+
+private data class RagChunk(
+    val docName: String,
+    val text: String,
+    val tokens: List<String>
+)
+
+/**
+ * Lightweight 100% offline BM25-style RAG engine for chatting with local documents
+ * (.txt, .md, .csv, .json, .log, and basic uncompressed text PDFs).
+ */
+object LocalRagEngine {
+    private const val STORE_FILE = "rag_index.json"
+    private const val CHUNK_SIZE = 380
+    private const val CHUNK_OVERLAP = 60
+    private const val MAX_DOC_CHARS = 120_000
+
+    private val STOP_WORDS = setOf(
+        "the", "and", "for", "are", "but", "not", "you", "all", "can", "had",
+        "her", "was", "one", "our", "out", "day", "get", "has", "him", "his",
+        "how", "man", "new", "now", "old", "see", "two", "way", "who", "did",
+        "its", "let", "put", "say", "she", "too", "use", "with", "that", "this",
+        "from", "have", "what", "when", "where", "which", "about", "into", "your"
+    )
+
+    private val TOKEN_REGEX = Regex("[a-z0-9]+")
+    private val PDF_TEXT_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj""")
+
+    fun addDocument(filesDir: File, name: String, bytes: ByteArray): Result<RagDocMeta> = runCatching {
+        val rawText = if (name.endsWith(".pdf", ignoreCase = true)) {
+            extractBasicPdfText(bytes)
+        } else {
+            String(bytes, Charsets.UTF_8)
+        }.replace(Regex("\\s+"), " ").trim().take(MAX_DOC_CHARS)
+
+        if (rawText.length < 10) {
+            error(
+                if (name.endsWith(".pdf", ignoreCase = true)) {
+                    "Could not extract plain text from this PDF (it may be scanned or compressed). Try .txt/.md or attach a screenshot for OCR."
+                } else {
+                    "Document appears empty."
+                }
+            )
+        }
+
+        val chunks = chunkText(rawText)
+        val existing = loadRawArray(filesDir)
+        val docId = "${System.currentTimeMillis()}"
+        val chunkArr = JSONArray()
+        for (c in chunks) chunkArr.put(c)
+
+        existing.put(
+            JSONObject()
+                .put("id", docId)
+                .put("name", name)
+                .put("charCount", rawText.length)
+                .put("chunks", chunkArr)
+        )
+        saveRawArray(filesDir, existing)
+
+        RagDocMeta(
+            id = docId,
+            name = name,
+            chunkCount = chunks.size,
+            charCount = rawText.length
+        )
+    }
+
+    fun listDocuments(filesDir: File): List<RagDocMeta> {
+        val arr = loadRawArray(filesDir)
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    RagDocMeta(
+                        id = obj.optString("id"),
+                        name = obj.optString("name", "document"),
+                        chunkCount = obj.optJSONArray("chunks")?.length() ?: 0,
+                        charCount = obj.optInt("charCount", 0)
+                    )
+                )
+            }
+        }
+    }
+
+    fun removeDocument(filesDir: File, docId: String) {
+        val arr = loadRawArray(filesDir)
+        val next = JSONArray()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("id") != docId) next.put(obj)
+        }
+        saveRawArray(filesDir, next)
+    }
+
+    fun clearAll(filesDir: File) {
+        runCatching { File(filesDir, STORE_FILE).delete() }
+    }
+
+    /**
+     * Retrieves top [topK] chunks matching [query] using BM25 scoring.
+     */
+    fun retrieveContext(filesDir: File, query: String, topK: Int = 3): String {
+        val queryTokens = tokenize(query)
+        if (queryTokens.isEmpty()) return ""
+
+        val allChunks = loadAllChunks(filesDir)
+        if (allChunks.isEmpty()) return ""
+
+        val nDocs = allChunks.size.toDouble()
+        val avgLen = allChunks.map { it.tokens.size }.average().coerceAtLeast(1.0)
+
+        // Document frequency per query term
+        val dfMap = HashMap<String, Int>()
+        for (qt in queryTokens.toSet()) {
+            dfMap[qt] = allChunks.count { qt in it.tokens }
+        }
+
+        val k1 = 1.5
+        val b = 0.75
+        val scored = allChunks.mapNotNull { chunk ->
+            val len = chunk.tokens.size.toDouble()
+            val tfMap = HashMap<String, Int>()
+            for (t in chunk.tokens) tfMap[t] = (tfMap[t] ?: 0) + 1
+
+            var score = 0.0
+            for (qt in queryTokens.toSet()) {
+                val tf = tfMap[qt]?.toDouble() ?: continue
+                val df = dfMap[qt]?.toDouble() ?: 0.0
+                val idf = ln(1.0 + (nDocs - df + 0.5) / (df + 0.5))
+                val denom = tf + k1 * (1.0 - b + b * (len / avgLen))
+                score += idf * ((tf * (k1 + 1.0)) / denom)
+            }
+            if (score > 0.0) chunk to score else null
+        }.sortedByDescending { it.second }.take(topK)
+
+        if (scored.isEmpty()) return ""
+
+        return buildString {
+            append("Relevant excerpts from your local documents:\n")
+            scored.forEachIndexed { idx, (chunk, _) ->
+                append("${idx + 1}. [${chunk.docName}] ${chunk.text}\n")
+            }
+        }.trim()
+    }
+
+    private fun chunkText(text: String): List<String> {
+        val chunks = mutableListOf<String>()
+        var start = 0
+        while (start < text.length) {
+            val end = (start + CHUNK_SIZE).coerceAtMost(text.length)
+            chunks.add(text.substring(start, end).trim())
+            if (end >= text.length) break
+            start += (CHUNK_SIZE - CHUNK_OVERLAP).coerceAtLeast(1)
+        }
+        return chunks.filter { it.isNotEmpty() }
+    }
+
+    private fun tokenize(text: String): List<String> {
+        return TOKEN_REGEX.findAll(text.lowercase(Locale.US))
+            .map { it.value }
+            .filter { it.length >= 2 && it !in STOP_WORDS }
+            .toList()
+    }
+
+    private fun extractBasicPdfText(bytes: ByteArray): String {
+        val rawLatin = String(bytes, Charsets.ISO_8859_1)
+        return PDF_TEXT_PAREN_REGEX.findAll(rawLatin)
+            .map { match ->
+                match.groupValues[1]
+                    .replace("\\n", " ")
+                    .replace("\\r", " ")
+                    .replace("\\(", "(")
+                    .replace("\\)", ")")
+                    .replace("\\\\", "\\")
+            }
+            .joinToString(" ")
+    }
+
+    private fun loadAllChunks(filesDir: File): List<RagChunk> {
+        val arr = loadRawArray(filesDir)
+        val out = mutableListOf<RagChunk>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val docName = obj.optString("name", "document")
+            val chunks = obj.optJSONArray("chunks") ?: continue
+            for (j in 0 until chunks.length()) {
+                val text = chunks.optString(j, "").trim()
+                if (text.isNotEmpty()) {
+                    out.add(RagChunk(docName = docName, text = text, tokens = tokenize(text)))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun loadRawArray(filesDir: File): JSONArray = runCatching {
+        val file = File(filesDir, STORE_FILE)
+        if (!file.exists()) JSONArray() else JSONArray(file.readText(Charsets.UTF_8))
+    }.getOrDefault(JSONArray())
+
+    private fun saveRawArray(filesDir: File, arr: JSONArray) {
+        runCatching {
+            val file = File(filesDir, STORE_FILE)
+            val temp = File(filesDir, "$STORE_FILE.tmp")
+            temp.writeText(arr.toString(), Charsets.UTF_8)
+            if (file.exists()) file.delete()
+            temp.renameTo(file)
+        }
+    }
+}

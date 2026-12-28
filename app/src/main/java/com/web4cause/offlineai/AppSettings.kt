@@ -19,6 +19,7 @@ class AppSettings(context: Context) {
         private const val KEY_SYSTEM_PROMPT = "system_prompt"
         private const val KEY_LAST_MODEL = "last_model_file"
         private const val KEY_WEB_SEARCH = "web_search_enabled"
+        private const val KEY_THINK_MODE = "think_mode_enabled"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
@@ -56,5 +57,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_WEB_SEARCH, true)
         set(value) {
             prefs.edit().putBoolean(KEY_WEB_SEARCH, value).apply()
+        }
+
+    var thinkModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_THINK_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_THINK_MODE, value).apply()
         }
 }

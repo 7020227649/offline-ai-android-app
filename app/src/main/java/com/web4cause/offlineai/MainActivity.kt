@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -45,6 +47,8 @@ class MainActivity : AppCompatActivity() {
     private var isGenerating = false
     private var stopRequested = false
     private var pendingImage: ProcessedImage? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
 
     companion object {
         private const val MAX_REDIRECTS = 5
@@ -65,6 +69,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val pickDocLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                indexDocument(uri)
+            }
+        }
+
+    private val voiceInputLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                val spoken = result.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    ?.trim()
+                if (!spoken.isNullOrEmpty()) {
+                    binding.messageInput.setText(spoken)
+                    sendMessage()
+                }
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_OfflineAi)
         super.onCreate(savedInstanceState)
@@ -82,6 +107,8 @@ class MainActivity : AppCompatActivity() {
         binding.chatRecyclerView.adapter = adapter
 
         updateWebToggleUi()
+        updateThinkToggleUi()
+        initTextToSpeech()
         loadSavedChatHistory()
         cleanupPartFiles()
         autoLoadLastModel()
@@ -111,6 +138,23 @@ class MainActivity : AppCompatActivity() {
 
         binding.attachImageButton.setOnClickListener {
             if (!isBusy) pickImageLauncher.launch("image/*")
+        }
+
+        binding.docsButton.setOnClickListener {
+            if (!isBusy) showDocsDialog()
+        }
+
+        binding.memoryButton.setOnClickListener {
+            if (!isBusy) showMemoryDialog()
+        }
+
+        binding.thinkToggleButton.setOnClickListener {
+            settings.thinkModeEnabled = !settings.thinkModeEnabled
+            updateThinkToggleUi()
+        }
+
+        binding.voiceButton.setOnClickListener {
+            if (!isBusy && !isGenerating) launchVoiceInput()
         }
 
         binding.removeAttachmentButton.setOnClickListener {
@@ -158,6 +202,154 @@ class MainActivity : AppCompatActivity() {
             if (enabled) R.string.web_search_on else R.string.web_search_off
         )
         binding.webSearchToggleButton.alpha = if (enabled) 1.0f else 0.6f
+    }
+
+    private fun updateThinkToggleUi() {
+        val enabled = settings.thinkModeEnabled
+        binding.thinkToggleButton.text = getString(
+            if (enabled) R.string.think_on else R.string.think_off
+        )
+        binding.thinkToggleButton.alpha = if (enabled) 1.0f else 0.6f
+    }
+
+    private fun initTextToSpeech() {
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale.getDefault()
+                ttsReady = true
+            }
+        }
+    }
+
+    private fun launchVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Offline Ai")
+        }
+        runCatching {
+            voiceInputLauncher.launch(intent)
+        }.onFailure {
+            Toast.makeText(this, "Voice input is not available on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun speakText(text: String) {
+        if (!ttsReady || tts == null) {
+            Toast.makeText(this, "Text-to-speech is not ready yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "offline_ai_${System.currentTimeMillis()}")
+    }
+
+    private fun showDocsDialog() {
+        val docs = LocalRagEngine.listDocuments(filesDir)
+        val items = mutableListOf("+ Add Document (.txt, .md, .csv, .pdf)")
+        docs.forEach { d ->
+            items.add("${d.name} (${d.chunkCount} chunks)")
+        }
+        if (docs.isNotEmpty()) {
+            items.add("Clear all documents")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Local Documents (RAG)")
+            .setItems(items.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> pickDocLauncher.launch(
+                        arrayOf("text/*", "application/pdf", "application/json", "*/*")
+                    )
+                    docs.isNotEmpty() && which == items.lastIndex -> {
+                        LocalRagEngine.clearAll(filesDir)
+                        addSystemNotice("Cleared all indexed local documents.")
+                    }
+                    else -> {
+                        val doc = docs[which - 1]
+                        AlertDialog.Builder(this)
+                            .setTitle("Remove ${doc.name}?")
+                            .setMessage("Remove this document from local RAG search?")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Remove") { _, _ ->
+                                LocalRagEngine.removeDocument(filesDir, doc.id)
+                                addSystemNotice("Removed document: ${doc.name}")
+                            }
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun indexDocument(uri: Uri) {
+        setBusy(true)
+        binding.statusText.text = getString(R.string.status_reading_doc)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = File(queryDisplayName(uri) ?: "document.txt").name
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Could not read selected file")
+                    LocalRagEngine.addDocument(filesDir, name, bytes).getOrThrow()
+                }
+            }
+            result.onSuccess { meta ->
+                addSystemNotice("Indexed \"${meta.name}\" (${meta.chunkCount} chunks). Ask questions about it anytime!")
+            }.onFailure { err ->
+                addSystemNotice("Document error: ${err.message}")
+            }
+            restoreReadyStatus()
+            setBusy(false)
+        }
+    }
+
+    private fun showMemoryDialog() {
+        val facts = UserMemoryStore.loadAll(filesDir)
+        val items = mutableListOf("+ Add memory fact")
+        items.addAll(facts)
+        if (facts.isNotEmpty()) items.add("Clear all memories")
+
+        AlertDialog.Builder(this)
+            .setTitle("Long-Term Memory")
+            .setItems(items.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> {
+                        val input = EditText(this).apply {
+                            hint = "e.g. I prefer short bullet answers"
+                            setPadding(48, 32, 48, 24)
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Remember a fact")
+                            .setView(input)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Save") { _, _ ->
+                                val fact = input.text?.toString()?.trim().orEmpty()
+                                if (UserMemoryStore.add(filesDir, fact)) {
+                                    addSystemNotice("Remembered: $fact")
+                                }
+                            }
+                            .show()
+                    }
+                    facts.isNotEmpty() && which == items.lastIndex -> {
+                        UserMemoryStore.clearAll(filesDir)
+                        addSystemNotice("Cleared all saved memories.")
+                    }
+                    else -> {
+                        val factIdx = which - 1
+                        val fact = facts[factIdx]
+                        AlertDialog.Builder(this)
+                            .setTitle("Forget memory?")
+                            .setMessage(fact)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Forget") { _, _ ->
+                                UserMemoryStore.removeAt(filesDir, factIdx)
+                                addSystemNotice("Forgot: $fact")
+                            }
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun attachImage(uri: Uri) {
@@ -420,6 +612,10 @@ class MainActivity : AppCompatActivity() {
         binding.settingsButton.isEnabled = !busy
         binding.clearChatButton.isEnabled = !busy
         binding.attachImageButton.isEnabled = !busy
+        binding.docsButton.isEnabled = !busy
+        binding.memoryButton.isEnabled = !busy
+        binding.thinkToggleButton.isEnabled = !busy
+        binding.voiceButton.isEnabled = !busy
         binding.sendButton.isEnabled = !busy || isGenerating
     }
 
@@ -431,6 +627,10 @@ class MainActivity : AppCompatActivity() {
         binding.settingsButton.isEnabled = !generating
         binding.clearChatButton.isEnabled = !generating
         binding.attachImageButton.isEnabled = !generating
+        binding.docsButton.isEnabled = !generating
+        binding.memoryButton.isEnabled = !generating
+        binding.thinkToggleButton.isEnabled = !generating
+        binding.voiceButton.isEnabled = !generating
         binding.sendButton.isEnabled = true
         binding.sendButton.text = getString(if (generating) R.string.stop else R.string.send)
     }
@@ -448,6 +648,47 @@ class MainActivity : AppCompatActivity() {
         val attached = if (overrideText == null) pendingImage else null
         val rawText = (overrideText ?: binding.messageInput.text?.toString().orEmpty()).trim()
         if (rawText.isEmpty() && attached == null) return
+
+        // Smart router runs before the LLM for instant math, date/time, and Mind Map / PPT actions.
+        if (attached == null) {
+            val remembered = UserMemoryStore.captureFromUserMessage(filesDir, rawText)
+            when (val action = SmartRouter.route(rawText, settings.webSearchEnabled)) {
+                is RouteAction.OpenMindMap -> {
+                    if (overrideText == null) binding.messageInput.setText("")
+                    startActivity(
+                        Intent(this, MindMapActivity::class.java).apply {
+                            putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, action.topic)
+                        }
+                    )
+                    return
+                }
+                is RouteAction.OpenPpt -> {
+                    if (overrideText == null) binding.messageInput.setText("")
+                    startActivity(
+                        Intent(this, PresentationActivity::class.java).apply {
+                            putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, action.topic)
+                        }
+                    )
+                    return
+                }
+                is RouteAction.InstantReply -> {
+                    if (overrideText == null) binding.messageInput.setText("")
+                    val uMsg = ChatMessage(text = rawText, isUser = true)
+                    val aMsg = ChatMessage(text = action.text, isUser = false)
+                    conversationHistory.add(uMsg)
+                    conversationHistory.add(aMsg)
+                    addChatBubble(uMsg)
+                    addChatBubble(aMsg)
+                    persistChatHistory()
+                    return
+                }
+                is RouteAction.RunLlm -> {
+                    if (remembered != null) {
+                        addSystemNotice("Saved to Memory: \"$remembered\"")
+                    }
+                }
+            }
+        }
 
         if (!engine.isModelLoaded()) {
             addSystemNotice("No model loaded yet. Tap Models to download or load one first.")
@@ -471,8 +712,19 @@ class MainActivity : AppCompatActivity() {
         addChatBubble(userMsg)
 
         val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
-        val genConfig = settings.loadGenerationConfig()
-        val doWebSearch = settings.webSearchEnabled
+        val baseConfig = settings.loadGenerationConfig()
+        val memoryBlock = UserMemoryStore.formatForSystemPrompt(filesDir)
+        val thinkInstruction = if (settings.thinkModeEnabled) {
+            "\nThink step-by-step and double-check facts and math before answering concisely."
+        } else {
+            ""
+        }
+        val genConfig = baseConfig.copy(
+            maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(384) else baseConfig.maxTokens,
+            systemPrompt = baseConfig.systemPrompt + memoryBlock + thinkInstruction
+        )
+        val routed = SmartRouter.route(rawText, settings.webSearchEnabled)
+        val doWebSearch = (routed as? RouteAction.RunLlm)?.autoWebSearch ?: settings.webSearchEnabled
 
         stopRequested = false
         setGenerating(true)
@@ -480,12 +732,23 @@ class MainActivity : AppCompatActivity() {
         val buffer = StringBuilder()
 
         lifecycleScope.launch {
-            // Optional live web search step
+            val ragContext = withContext(Dispatchers.IO) {
+                LocalRagEngine.retrieveContext(filesDir, displayUserText, topK = 3)
+            }
+
+            // Optional live web search + deep page reader
+            var pageExcerpt = ""
             val searchResults = if (doWebSearch && !stopRequested) {
                 binding.statusText.text = getString(R.string.status_searching)
                 val query = buildSearchQuery(rawText, attached)
                 if (query.isNotBlank()) {
-                    withContext(Dispatchers.IO) { WebSearchClient.search(query) }
+                    withContext(Dispatchers.IO) {
+                        val hits = WebSearchClient.search(query)
+                        if (hits.isNotEmpty() && !stopRequested) {
+                            pageExcerpt = WebSearchClient.fetchPageExcerpt(hits.first().url)
+                        }
+                        hits
+                    }
                 } else {
                     emptyList()
                 }
@@ -506,7 +769,13 @@ class MainActivity : AppCompatActivity() {
 
             // Build grounded prompt for THIS turn without polluting saved chat history
             val promptTurns = conversationHistory.takeLast(MAX_CONTEXT_TURNS).toMutableList()
-            val augmentedLast = buildAugmentedUserPrompt(displayUserText, attached, searchResults)
+            val augmentedLast = buildAugmentedUserPrompt(
+                userText = displayUserText,
+                attached = attached,
+                ragContext = ragContext,
+                searchResults = searchResults,
+                pageExcerpt = pageExcerpt
+            )
             if (promptTurns.isNotEmpty()) {
                 promptTurns[promptTurns.lastIndex] = promptTurns.last().copy(text = augmentedLast)
             }
@@ -576,7 +845,9 @@ class MainActivity : AppCompatActivity() {
     private fun buildAugmentedUserPrompt(
         userText: String,
         attached: ProcessedImage?,
-        searchResults: List<WebSearchResult>
+        ragContext: String,
+        searchResults: List<WebSearchResult>,
+        pageExcerpt: String
     ): String = buildString {
         if (attached != null) {
             append("[Attached image: ${attached.width}x${attached.height} px")
@@ -587,8 +858,12 @@ class MainActivity : AppCompatActivity() {
             }
             append("]\n\n")
         }
+        if (ragContext.isNotBlank()) {
+            append(ragContext)
+            append("\n\n")
+        }
         if (searchResults.isNotEmpty()) {
-            append(WebSearchClient.formatContext(searchResults))
+            append(WebSearchClient.formatContext(searchResults, pageExcerpt))
             append("\n\n")
         }
         append(userText)
@@ -766,7 +1041,7 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
-        val options = mutableListOf("Copy", "Share", "Open as Mind Map", "Create PPT")
+        val options = mutableListOf("Copy", "Speak", "Share", "Open as Mind Map", "Create PPT")
         if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
             options.add("Retry")
         }
@@ -779,6 +1054,7 @@ class MainActivity : AppCompatActivity() {
                         cm.setPrimaryClip(ClipData.newPlainText("Offline Ai", message.text))
                         Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     }
+                    "Speak" -> speakText(message.text)
                     "Share" -> {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -831,6 +1107,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
         if (isFinishing) {
             engine.release()
         }

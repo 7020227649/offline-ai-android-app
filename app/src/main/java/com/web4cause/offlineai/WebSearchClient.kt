@@ -12,12 +12,13 @@ data class WebSearchResult(
 )
 
 /**
- * Zero-API-key web search client for grounding local LLM answers with live info.
- * Uses DuckDuckGo HTML Lite first, with Wikipedia Search API as fallback.
+ * Zero-API-key web search client + lightweight deep page reader for grounding
+ * local LLM answers with real-time internet information.
  */
 object WebSearchClient {
     private const val MAX_RESULTS = 4
     private const val TIMEOUT_MS = 10_000
+    private const val MAX_PAGE_EXCERPT_CHARS = 850
 
     private val RESULT_LINK_REGEX = Regex(
         """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
@@ -27,7 +28,12 @@ object WebSearchClient {
         """class="result__snippet"[^>]*>(.*?)</(?:a|div)>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
+    private val SCRIPT_STYLE_REGEX = Regex(
+        """<(script|style|noscript|nav|header|footer)[^>]*>.*?</\1>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
     private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val NUMERIC_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
 
     fun search(query: String): List<WebSearchResult> {
         val cleaned = query.trim()
@@ -37,6 +43,19 @@ object WebSearchClient {
         if (ddg.isNotEmpty()) return ddg
 
         return runCatching { searchWikipedia(cleaned) }.getOrDefault(emptyList())
+    }
+
+    /** Fetches and strips the top search result page for deeper factual grounding. */
+    fun fetchPageExcerpt(url: String, maxChars: Int = MAX_PAGE_EXCERPT_CHARS): String {
+        if (!url.startsWith("https://", ignoreCase = true)) return ""
+        return runCatching {
+            val html = fetchText(url, maxBytes = 120_000)
+            if (html.isBlank()) return ""
+            val cleaned = html
+                .replace(SCRIPT_STYLE_REGEX, " ")
+                .let { stripHtml(it) }
+            if (cleaned.length < 120) "" else cleaned.take(maxChars)
+        }.getOrDefault("")
     }
 
     private fun searchDuckDuckGo(query: String): List<WebSearchResult> {
@@ -94,18 +113,29 @@ object WebSearchClient {
         }
     }
 
-    private fun fetchText(urlString: String): String {
+    private fun fetchText(urlString: String, maxBytes: Int = 250_000): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("User-Agent", "OfflineAi/1.2 (web4cause.com)")
+            setRequestProperty("User-Agent", "OfflineAi/1.5 (web4cause.com)")
             setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         }
         return try {
             conn.connect()
-            if (conn.responseCode !in 200..299) "" else conn.inputStream.bufferedReader(Charsets.UTF_8).use {
-                it.readText()
+            if (conn.responseCode !in 200..299) {
+                ""
+            } else {
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(8192)
+                    val out = java.io.ByteArrayOutputStream()
+                    while (out.size() < maxBytes) {
+                        val read = input.read(buf, 0, minOf(buf.size, maxBytes - out.size()))
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toString("UTF-8")
+                }
             }
         } finally {
             conn.disconnect()
@@ -121,8 +151,6 @@ object WebSearchClient {
         }
         return if (unescaped.startsWith("//")) "https:$unescaped" else unescaped
     }
-
-    private val NUMERIC_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
 
     private fun stripHtml(input: String): String {
         val decoded = input
@@ -151,12 +179,16 @@ object WebSearchClient {
             .trim()
     }
 
-    fun formatContext(results: List<WebSearchResult>): String {
+    fun formatContext(results: List<WebSearchResult>, pageExcerpt: String = ""): String {
         if (results.isEmpty()) return ""
         return buildString {
-            append("Web search results (use these facts to answer concisely):\n")
+            append("Web search results (use these facts to answer accurately):\n")
             results.forEachIndexed { index, r ->
                 append("${index + 1}. ${r.title}: ${r.snippet}\n")
+            }
+            if (pageExcerpt.isNotBlank()) {
+                append("\nTop page excerpt (${results.first().title}):\n")
+                append(pageExcerpt)
             }
         }.trim()
     }
