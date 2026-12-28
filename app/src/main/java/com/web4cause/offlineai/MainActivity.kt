@@ -1,9 +1,12 @@
 package com.web4cause.offlineai
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -11,6 +14,7 @@ import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.LayoutInflater
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -49,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingImage: ProcessedImage? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var statusPulseAnim: ObjectAnimator? = null
 
     companion object {
         private const val MAX_REDIRECTS = 5
@@ -201,7 +206,10 @@ class MainActivity : AppCompatActivity() {
         binding.webSearchToggleButton.text = getString(
             if (enabled) R.string.web_search_on else R.string.web_search_off
         )
-        binding.webSearchToggleButton.alpha = if (enabled) 1.0f else 0.6f
+        binding.webSearchToggleButton.setBackgroundResource(
+            if (enabled) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+        )
+        binding.webSearchToggleButton.alpha = if (enabled) 1.0f else 0.78f
     }
 
     private fun updateThinkToggleUi() {
@@ -209,7 +217,44 @@ class MainActivity : AppCompatActivity() {
         binding.thinkToggleButton.text = getString(
             if (enabled) R.string.think_on else R.string.think_off
         )
-        binding.thinkToggleButton.alpha = if (enabled) 1.0f else 0.6f
+        binding.thinkToggleButton.setBackgroundResource(
+            if (enabled) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+        )
+        binding.thinkToggleButton.alpha = if (enabled) 1.0f else 0.78f
+    }
+
+    private fun pulseView(view: View) {
+        view.animate()
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .setDuration(80)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(140)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+            .start()
+    }
+
+    private fun setStatusDotState(colorHex: Int, pulsing: Boolean) {
+        val dot = binding.statusDot
+        (dot.background as? GradientDrawable)?.setColor(colorHex)
+        if (pulsing) {
+            if (statusPulseAnim == null) {
+                statusPulseAnim = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
+                    duration = 650
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                }
+            }
+            if (statusPulseAnim?.isStarted != true) statusPulseAnim?.start()
+        } else {
+            statusPulseAnim?.cancel()
+            dot.alpha = 1f
+        }
     }
 
     private fun initTextToSpeech() {
@@ -376,7 +421,15 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     "Image ready (${processed.width}×${processed.height}) • No text detected"
                 }
+                binding.attachmentPreviewBar.alpha = 0f
+                binding.attachmentPreviewBar.translationY = 16f
                 binding.attachmentPreviewBar.visibility = View.VISIBLE
+                binding.attachmentPreviewBar.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(200)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
             }.onFailure { err ->
                 addSystemNotice("Could not attach image: ${err.message}")
             }
@@ -397,10 +450,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreReadyStatus() {
         val modelName = engine.currentModelName()
-        binding.statusText.text = if (modelName != null) {
-            getString(R.string.status_ready, modelName)
+        if (modelName != null) {
+            binding.statusText.text = getString(R.string.status_ready, modelName)
+            setStatusDotState(android.graphics.Color.parseColor("#10B981"), pulsing = false)
         } else {
-            getString(R.string.status_no_model)
+            binding.statusText.text = getString(R.string.status_no_model)
+            setStatusDotState(android.graphics.Color.parseColor("#64748B"), pulsing = false)
         }
     }
 
@@ -624,6 +679,11 @@ class MainActivity : AppCompatActivity() {
         binding.thinkToggleButton.isEnabled = !busy
         binding.voiceButton.isEnabled = !busy
         binding.sendButton.isEnabled = !busy || isGenerating
+        if (busy) {
+            setStatusDotState(android.graphics.Color.parseColor("#38BDF8"), pulsing = true)
+        } else {
+            restoreReadyStatus()
+        }
     }
 
     private fun setGenerating(generating: Boolean) {
@@ -640,6 +700,15 @@ class MainActivity : AppCompatActivity() {
         binding.voiceButton.isEnabled = !generating
         binding.sendButton.isEnabled = true
         binding.sendButton.text = getString(if (generating) R.string.stop else R.string.send)
+        binding.sendButton.setBackgroundResource(
+            if (generating) R.drawable.bg_stop_button else R.drawable.bg_send_button
+        )
+        pulseView(binding.sendButton)
+        if (generating) {
+            setStatusDotState(android.graphics.Color.parseColor("#38BDF8"), pulsing = true)
+        } else {
+            restoreReadyStatus()
+        }
     }
 
     private fun requestStopGeneration() {
@@ -1187,6 +1256,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        statusPulseAnim?.cancel()
         tts?.stop()
         tts?.shutdown()
         if (isFinishing) {

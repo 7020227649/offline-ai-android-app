@@ -1,12 +1,11 @@
 package com.web4cause.offlineai
 
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.web4cause.offlineai.databinding.ItemMessageBinding
 
@@ -18,6 +17,9 @@ class ChatAdapter(
     companion object {
         private const val PAYLOAD_TEXT = "text"
     }
+
+    private var lastAnimatedPosition = -1
+    private val enterInterpolator = DecelerateInterpolator(1.6f)
 
     class MessageViewHolder(val binding: ItemMessageBinding) :
         RecyclerView.ViewHolder(binding.root)
@@ -33,7 +35,6 @@ class ChatAdapter(
 
     override fun onBindViewHolder(holder: MessageViewHolder, position: Int) {
         val msg = messages[position]
-        val context = holder.itemView.context
         val bubble = holder.binding.messageBubble
         val tv = holder.binding.messageText
         val iv = holder.binding.messageImage
@@ -54,17 +55,9 @@ class ChatAdapter(
         tv.text = msg.text
         tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
 
-        val density = context.resources.displayMetrics.density
-        val bg = GradientDrawable().apply {
-            cornerRadius = 14f * density
-            setColor(
-                ContextCompat.getColor(
-                    context,
-                    if (msg.isUser) R.color.bubble_user else R.color.bubble_ai
-                )
-            )
-        }
-        bubble.background = bg
+        bubble.setBackgroundResource(
+            if (msg.isUser) R.drawable.bg_bubble_user else R.drawable.bg_bubble_ai
+        )
 
         val lp = bubble.layoutParams as FrameLayout.LayoutParams
         lp.gravity = if (msg.isUser) Gravity.END else Gravity.START
@@ -73,9 +66,33 @@ class ChatAdapter(
         bubble.setOnLongClickListener {
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) {
+                bubble.animate()
+                    .scaleX(0.96f)
+                    .scaleY(0.96f)
+                    .setDuration(90)
+                    .withEndAction {
+                        bubble.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    }
+                    .start()
                 onMessageLongClick(messages[pos], pos)
             }
             true
+        }
+
+        // Smooth fade + slide-up entrance animation for newly added bubbles only
+        if (position > lastAnimatedPosition) {
+            lastAnimatedPosition = position
+            val offsetX = if (msg.isUser) 18f else -18f
+            holder.itemView.alpha = 0f
+            holder.itemView.translationY = 26f
+            holder.itemView.translationX = offsetX
+            holder.itemView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .translationX(0f)
+                .setDuration(240)
+                .setInterpolator(enterInterpolator)
+                .start()
         }
     }
 
@@ -119,6 +136,7 @@ class ChatAdapter(
         val size = messages.size
         if (size == 0) return
         messages.clear()
+        lastAnimatedPosition = -1
         notifyItemRangeRemoved(0, size)
     }
 }
