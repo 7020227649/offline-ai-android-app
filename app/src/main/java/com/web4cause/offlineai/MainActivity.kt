@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showDocsDialog() {
         val docs = LocalRagEngine.listDocuments(filesDir)
-        val items = mutableListOf("+ Add Document (.txt, .md, .csv, .pdf)")
+        val items = mutableListOf("+ Add File (.docx, .xlsx, .pdf, .txt, .csv, .md)")
         docs.forEach { d ->
             items.add("${d.name} (${d.chunkCount} chunks)")
         }
@@ -252,11 +252,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Local Documents (RAG)")
+            .setTitle("Docs / Excel / Google Files")
             .setItems(items.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> pickDocLauncher.launch(
-                        arrayOf("text/*", "application/pdf", "application/json", "*/*")
+                        arrayOf(
+                            "text/*",
+                            "application/pdf",
+                            "application/json",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "*/*"
+                        )
                     )
                     docs.isNotEmpty() && which == items.lastIndex -> {
                         LocalRagEngine.clearAll(filesDir)
@@ -1041,7 +1048,15 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
-        val options = mutableListOf("Copy", "Speak", "Share", "Open as Mind Map", "Create PPT")
+        val options = mutableListOf(
+            "Copy",
+            "Speak",
+            "Share",
+            "Export .DOCX (Word / Google Docs)",
+            "Export .XLSX (Excel / Google Sheets)",
+            "Open as Mind Map",
+            "Create PPT"
+        )
         if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
             options.add("Retry")
         }
@@ -1055,6 +1070,14 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     }
                     "Speak" -> speakText(message.text)
+                    "Export .DOCX (Word / Google Docs)" -> exportMessageAsDocx(
+                        title = retryPrompt?.take(50)?.ifBlank { "Offline Ai Document" } ?: "Offline Ai Document",
+                        body = message.text
+                    )
+                    "Export .XLSX (Excel / Google Sheets)" -> exportMessageAsXlsx(
+                        title = retryPrompt?.take(30)?.ifBlank { "Sheet1" } ?: "Sheet1",
+                        body = message.text
+                    )
                     "Share" -> {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -1084,6 +1107,63 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .show()
+    }
+
+    private fun exportMessageAsDocx(title: String, body: String) {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val slug = title.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifEmpty { "document" }
+                    OfficeFileUtils.writeDocx(title, body, File(dir, "$slug.docx"))
+                }.getOrNull()
+            }
+            if (file == null) {
+                Toast.makeText(this@MainActivity, "Failed to export .docx", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            shareExportedFile(
+                file,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Open / Share Word Doc (.docx)"
+            )
+        }
+    }
+
+    private fun exportMessageAsXlsx(title: String, body: String) {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val slug = title.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifEmpty { "spreadsheet" }
+                    val rows = OfficeFileUtils.parseTableRows(body)
+                    OfficeFileUtils.writeXlsx(title, rows, File(dir, "$slug.xlsx"))
+                }.getOrNull()
+            }
+            if (file == null) {
+                Toast.makeText(this@MainActivity, "Failed to export .xlsx", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            shareExportedFile(
+                file,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "Open / Share Excel Sheet (.xlsx)"
+            )
+        }
+    }
+
+    private fun shareExportedFile(file: File, mimeType: String, chooserTitle: String) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this,
+            "${packageName}.fileprovider",
+            file
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     private fun queryDisplayName(uri: Uri): String? {

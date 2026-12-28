@@ -41,10 +41,11 @@ object LocalRagEngine {
     private val PDF_TEXT_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj""")
 
     fun addDocument(filesDir: File, name: String, bytes: ByteArray): Result<RagDocMeta> = runCatching {
-        val rawText = if (name.endsWith(".pdf", ignoreCase = true)) {
-            extractBasicPdfText(bytes)
-        } else {
-            String(bytes, Charsets.UTF_8)
+        val rawText = when {
+            name.endsWith(".docx", ignoreCase = true) -> OfficeFileUtils.readDocxText(bytes)
+            name.endsWith(".xlsx", ignoreCase = true) -> OfficeFileUtils.readXlsxAsCsv(bytes)
+            name.endsWith(".pdf", ignoreCase = true) -> extractBasicPdfText(bytes)
+            else -> String(bytes, Charsets.UTF_8)
         }.replace(Regex("\\s+"), " ").trim().take(MAX_DOC_CHARS)
 
         if (rawText.length < 10) {
