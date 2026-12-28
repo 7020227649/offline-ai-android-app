@@ -241,6 +241,7 @@ object PptxGenerator {
       ${textShape(5, 900000, 4280000, 9500000, 900000, subPara, anchor = "t")}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
     }
 
@@ -273,6 +274,7 @@ object PptxGenerator {
       ${textShape(8, 9500000, 6300000, 2042000, 380000, pagePara, anchor = "ctr")}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
     }
 }

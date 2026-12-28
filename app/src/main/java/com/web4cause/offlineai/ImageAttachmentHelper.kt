@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -28,6 +29,15 @@ data class ProcessedImage(
 object ImageAttachmentHelper {
     private const val MAX_DIMENSION = 1024
     private const val MAX_OCR_CHARS = 1200
+
+    // Cache decoded thumbnails in RAM so scrolling RecyclerView never hits disk on UI thread.
+    private val thumbnailCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    fun clearCache() {
+        thumbnailCache.evictAll()
+    }
 
     suspend fun processImage(context: Context, uri: Uri): Result<ProcessedImage> = runCatching {
         val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
@@ -100,6 +110,10 @@ object ImageAttachmentHelper {
     }
 
     fun decodeThumbnail(path: String, maxDim: Int = 512): Bitmap? {
+        val cacheKey = "$path@$maxDim"
+        thumbnailCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
         val file = File(path)
         if (!file.exists()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -111,9 +125,11 @@ object ImageAttachmentHelper {
         while (maxSide / (sampleSize * 2) >= maxDim) {
             sampleSize *= 2
         }
-        return BitmapFactory.decodeFile(
+        val bmp = BitmapFactory.decodeFile(
             file.absolutePath,
             BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        )
+        ) ?: return null
+        thumbnailCache.put(cacheKey, bmp)
+        return bmp
     }
 }

@@ -23,7 +23,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.web4cause.offlineai.databinding.ActivityMainBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -101,6 +103,7 @@ class MainActivity : AppCompatActivity() {
                 clearPendingImage(deleteFile = true)
                 conversationHistory.clear()
                 adapter.clear()
+                ImageAttachmentHelper.clearCache()
                 ChatStorage.clear(filesDir)
                 addSystemNotice(getString(R.string.welcome_message))
             }
@@ -395,7 +398,8 @@ class MainActivity : AppCompatActivity() {
             addSystemNotice(getString(R.string.welcome_message))
             return
         }
-        conversationHistory.addAll(saved.takeLast(MAX_CONTEXT_TURNS))
+        // Keep full saved history so persisting later never truncates older messages.
+        conversationHistory.addAll(saved)
         for (msg in saved) {
             adapter.addMessage(msg)
         }
@@ -491,6 +495,9 @@ class MainActivity : AppCompatActivity() {
 
             if (stopRequested) {
                 adapter.updateMessageText(assistantIdx, "[Stopped]")
+                if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
+                    conversationHistory.removeAt(conversationHistory.lastIndex)
+                }
                 stopRequested = false
                 restoreReadyStatus()
                 setGenerating(false)
@@ -643,6 +650,7 @@ class MainActivity : AppCompatActivity() {
                             temp.outputStream().use { output ->
                                 val buf = ByteArray(16 * 1024)
                                 while (true) {
+                                    ensureActive()
                                     val read = input.read(buf)
                                     if (read <= 0) break
                                     output.write(buf, 0, read)
@@ -669,6 +677,9 @@ class MainActivity : AppCompatActivity() {
                             error("Could not finalize downloaded file")
                         }
                         dest
+                    } catch (e: CancellationException) {
+                        temp.delete()
+                        throw e
                     } finally {
                         conn.disconnect()
                     }

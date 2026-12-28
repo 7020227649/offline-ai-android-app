@@ -108,6 +108,7 @@ class MindMapView @JvmOverloads constructor(
             distanceX: Float,
             distanceY: Float
         ): Boolean {
+            if (scaleDetector.isInProgress) return true
             offsetX -= distanceX
             offsetY -= distanceY
             invalidate()
@@ -193,26 +194,41 @@ class MindMapView @JvmOverloads constructor(
         return lines
     }
 
+    private val heightCache = HashMap<String, Float>()
+    private val sizeCache = HashMap<String, Pair<Float, Float>>()
+
     private fun measureNodeSize(node: MindNode, depth: Int): Pair<Float, Float> {
+        val key = "${node.id}:$depth"
+        sizeCache[key]?.let { return it }
         val p = if (depth == 0) rootTextPaint else textPaint
         val lines = wrapLines(node.label, p)
         val maxLineW = lines.maxOfOrNull { p.measureText(it) } ?: 60f * density
         val lineH = (p.fontMetrics.descent - p.fontMetrics.ascent) * 1.15f
         val w = (maxLineW + padH * 2f).coerceAtLeast(80f * density)
         val h = (lines.size * lineH + padV * 2f).coerceAtLeast(40f * density)
-        return w to h
+        val size = w to h
+        sizeCache[key] = size
+        return size
     }
 
     private fun subtreeHeight(node: MindNode, depth: Int): Float {
+        heightCache[node.id]?.let { return it }
         val (_, nh) = measureNodeSize(node, depth)
-        if (node.children.isEmpty()) return nh
-        val childrenH = node.children.sumOf { subtreeHeight(it, depth + 1).toDouble() }.toFloat() +
-            vGap * (node.children.size - 1)
-        return max(nh, childrenH)
+        val total = if (node.children.isEmpty()) {
+            nh
+        } else {
+            val childrenH = node.children.sumOf { subtreeHeight(it, depth + 1).toDouble() }.toFloat() +
+                vGap * (node.children.size - 1)
+            max(nh, childrenH)
+        }
+        heightCache[node.id] = total
+        return total
     }
 
     private fun recomputeLayout() {
         placedNodes.clear()
+        heightCache.clear()
+        sizeCache.clear()
         val root = rootNode ?: return
         placeRecursive(root, depth = 0, x = 0f, topY = 0f, branchColor = rootFill, parentX = null, parentY = null)
 

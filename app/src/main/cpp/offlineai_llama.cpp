@@ -29,6 +29,8 @@ constexpr const char* kDefaultSystemPrompt =
 constexpr const char* kStopMarkers[] = {
     "<|im_end|>",
     "<|endoftext|>",
+    "<|eot_id|>",
+    "<｜end▁of▁sentence｜>",
     "</s>"
 };
 

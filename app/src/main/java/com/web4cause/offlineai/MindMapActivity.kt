@@ -122,7 +122,9 @@ class MindMapActivity : AppCompatActivity() {
         binding.mindMapView.setMindMap(doc.root, selectId = validSelection, fitView = fit)
         updateSelectedLabel()
         if (save) {
-            MindMapStorage.saveOrUpdate(filesDir, doc)
+            lifecycleScope.launch(Dispatchers.IO) {
+                MindMapStorage.saveOrUpdate(filesDir, doc)
+            }
         }
     }
 

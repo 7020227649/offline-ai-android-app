@@ -122,15 +122,31 @@ object WebSearchClient {
         return if (unescaped.startsWith("//")) "https:$unescaped" else unescaped
     }
 
+    private val NUMERIC_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
+
     private fun stripHtml(input: String): String {
-        return input
+        val decoded = input
             .replace(HTML_TAG_REGEX, " ")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
+            .replace("&apos;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
+        return NUMERIC_ENTITY_REGEX.replace(decoded) { match ->
+            val raw = match.groupValues[1]
+            val code = if (raw.startsWith("x", ignoreCase = true)) {
+                raw.substring(1).toIntOrNull(16)
+            } else {
+                raw.toIntOrNull(10)
+            }
+            if (code != null && code in 32..0x10FFFF) {
+                String(Character.toChars(code))
+            } else {
+                " "
+            }
+        }
             .replace(Regex("\\s+"), " ")
             .trim()
     }
