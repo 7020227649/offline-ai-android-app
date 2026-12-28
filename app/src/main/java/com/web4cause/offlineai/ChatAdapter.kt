@@ -39,6 +39,12 @@ class ChatAdapter(
         val tv = holder.binding.messageText
         val iv = holder.binding.messageImage
 
+        // Always reset visual state before any optional animation so recycled/updated bubbles never stay hidden.
+        holder.itemView.animate().cancel()
+        holder.itemView.alpha = 1f
+        holder.itemView.translationX = 0f
+        holder.itemView.translationY = 0f
+
         if (!msg.imagePath.isNullOrBlank()) {
             val thumb = ImageAttachmentHelper.decodeThumbnail(msg.imagePath, maxDim = 512)
             if (thumb != null) {
@@ -79,18 +85,15 @@ class ChatAdapter(
             true
         }
 
-        // Smooth fade + slide-up entrance animation for newly added bubbles only
+        // Subtle entrance slide for newly added bubbles while keeping text immediately readable.
         if (position > lastAnimatedPosition) {
             lastAnimatedPosition = position
-            val offsetX = if (msg.isUser) 18f else -18f
-            holder.itemView.alpha = 0f
-            holder.itemView.translationY = 26f
-            holder.itemView.translationX = offsetX
+            holder.itemView.alpha = 0.72f
+            holder.itemView.translationY = 18f
             holder.itemView.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .translationX(0f)
-                .setDuration(240)
+                .setDuration(180)
                 .setInterpolator(enterInterpolator)
                 .start()
         }
@@ -102,6 +105,12 @@ class ChatAdapter(
         payloads: MutableList<Any>
     ) {
         if (payloads.contains(PAYLOAD_TEXT)) {
+            // Guarantee streaming updates are always fully visible immediately.
+            holder.itemView.animate().cancel()
+            holder.itemView.alpha = 1f
+            holder.itemView.translationX = 0f
+            holder.itemView.translationY = 0f
+
             val msg = messages[position]
             holder.binding.messageText.text = msg.text
             holder.binding.messageText.visibility =

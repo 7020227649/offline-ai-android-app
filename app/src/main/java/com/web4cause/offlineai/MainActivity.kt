@@ -110,6 +110,12 @@ class MainActivity : AppCompatActivity() {
         }
         (binding.chatRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.chatRecyclerView.adapter = adapter
+        // Keep the latest streamed words visible whenever the keyboard opens or resizes the screen
+        binding.chatRecyclerView.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
+            if (bottom < oldBottom && messages.isNotEmpty()) {
+                scrollToBottom()
+            }
+        }
 
         updateWebToggleUi()
         updateThinkToggleUi()
@@ -858,14 +864,22 @@ class MainActivity : AppCompatActivity() {
 
             binding.statusText.text = getString(R.string.status_thinking)
 
+            val lastUiPostMs = java.util.concurrent.atomic.AtomicLong(0L)
+            val pendingUiUpdate = java.util.concurrent.atomic.AtomicBoolean(false)
+
             val result = withContext(Dispatchers.IO) {
                 engine.generateStream(promptTurns, genConfig) { chunk ->
                     buffer.append(chunk)
-                    val snapshotText = buffer.toString()
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            adapter.updateMessageText(assistantIdx, snapshotText)
-                            binding.chatRecyclerView.scrollToPosition(assistantIdx)
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastUiPostMs.get() >= 35L || pendingUiUpdate.compareAndSet(false, true)) {
+                        lastUiPostMs.set(now)
+                        val snapshotText = "${buffer} ▋"
+                        runOnUiThread {
+                            pendingUiUpdate.set(false)
+                            if (!isFinishing && !isDestroyed) {
+                                adapter.updateMessageText(assistantIdx, snapshotText)
+                                scrollToBottom()
+                            }
                         }
                     }
                 }
@@ -886,6 +900,7 @@ class MainActivity : AppCompatActivity() {
                     else -> "(No response generated. Try rephrasing your prompt.)"
                 }
                 adapter.updateMessageText(assistantIdx, displayText)
+                scrollToBottom()
                 if (rawReply.isNotEmpty()) {
                     conversationHistory.add(ChatMessage(text = displayText, isUser = false))
                 } else {
@@ -1244,15 +1259,29 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
     }
 
+    private fun scrollToBottom() {
+        val lastIdx = messages.lastIndex
+        if (lastIdx < 0) return
+        binding.chatRecyclerView.post {
+            val lm = binding.chatRecyclerView.layoutManager as? LinearLayoutManager
+            // Large negative offset pins the BOTTOM of a tall streaming bubble right above the input dock.
+            if (lm != null) {
+                lm.scrollToPositionWithOffset(lastIdx, -1_000_000)
+            } else {
+                binding.chatRecyclerView.scrollToPosition(lastIdx)
+            }
+        }
+    }
+
     private fun addChatBubble(message: ChatMessage): Int {
         val idx = adapter.addMessage(message)
-        binding.chatRecyclerView.scrollToPosition(idx)
+        scrollToBottom()
         return idx
     }
 
     private fun addSystemNotice(text: String) {
-        val idx = adapter.addMessage(ChatMessage(text = text, isUser = false))
-        binding.chatRecyclerView.scrollToPosition(idx)
+        adapter.addMessage(ChatMessage(text = text, isUser = false))
+        scrollToBottom()
     }
 
     override fun onDestroy() {
