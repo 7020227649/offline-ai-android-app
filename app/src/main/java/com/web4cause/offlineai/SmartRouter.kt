@@ -3,6 +3,7 @@ package com.web4cause.offlineai
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -28,10 +29,13 @@ object SmartRouter {
         RegexOption.IGNORE_CASE
     )
     private val MATH_PREFIX_REGEX = Regex(
-        """^(?:what\s+is|calculate|compute|solve|eval(?:uate)?)\s+([0-9+\-*/%^().\s×÷sqrt]+)\??$""",
+        """^(?:what\s+is|calculate|compute|solve|eval(?:uate)?)\s+((?:sqrt\(|[0-9+\-*/%^().\s×÷])+)\??$""",
         RegexOption.IGNORE_CASE
     )
-    private val PURE_MATH_REGEX = Regex("""^[0-9+\-*/%^().\s×÷sqrt]+$""")
+    private val PURE_MATH_REGEX = Regex(
+        """^(?:sqrt\(|[0-9+\-*/%^().\s×÷])+$""",
+        RegexOption.IGNORE_CASE
+    )
     private val REALTIME_KEYWORDS = listOf(
         "latest", "news", "weather", "price", "score", "today", "current",
         "currently", "who is", "right now", "live", "2025", "2026", "2027",
@@ -64,13 +68,17 @@ object SmartRouter {
             return RouteAction.InstantReply("Local date & time: $formatted")
         }
 
-        // 4. Exact math evaluation (never lets a 135M model miscalculate!)
+        // 4. Exact math evaluation
         val mathExpr = MATH_PREFIX_REGEX.find(text)?.groupValues?.get(1)
-            ?: if (PURE_MATH_REGEX.matches(text) && text.any { it in "+-*/^%×÷" || text.contains("sqrt", true) }) text else null
+            ?: if (PURE_MATH_REGEX.matches(text) && text.any { it in "+-*/^%×÷" || text.contains("sqrt(", true) }) {
+                text
+            } else {
+                null
+            }
         if (mathExpr != null && mathExpr.any { it.isDigit() }) {
             val value = evaluateMath(mathExpr)
             if (value != null && !value.isNaN() && !value.isInfinite()) {
-                val formatted = if (value == value.toLong().toDouble() && kotlin.math.abs(value) < 1e15) {
+                val formatted = if (value == value.toLong().toDouble() && abs(value) < 1e15) {
                     value.toLong().toString()
                 } else {
                     String.format(Locale.US, "%.6f", value).trimEnd('0').trimEnd('.')
@@ -94,9 +102,17 @@ object SmartRouter {
             .lowercase(Locale.US)
         if (expr.isEmpty()) return null
 
-        var pos = 0
-        fun peek(): Char = if (pos < expr.length) expr[pos] else '\u0000'
-        fun eat(ch: Char): Boolean {
+        val parser = MathParser(expr)
+        val result = parser.parse()
+        if (result.isNaN() || result.isInfinite()) null else result
+    }.getOrNull()
+
+    private class MathParser(private val expr: String) {
+        private var pos = 0
+
+        private fun peek(): Char = if (pos < expr.length) expr[pos] else '\u0000'
+
+        private fun eat(ch: Char): Boolean {
             if (peek() == ch) {
                 pos++
                 return true
@@ -104,73 +120,71 @@ object SmartRouter {
             return false
         }
 
-        lateinit var parseExpr: () -> Double
-        lateinit var parseTerm: () -> Double
-        lateinit var parsePower: () -> Double
-        lateinit var parseFactor: () -> Double
+        fun parse(): Double {
+            val value = parseExpr()
+            require(pos == expr.length)
+            return value
+        }
 
-        parseExpr = {
+        private fun parseExpr(): Double {
             var x = parseTerm()
             while (true) {
                 x = when {
                     eat('+') -> x + parseTerm()
                     eat('-') -> x - parseTerm()
-                    else -> return@parseExpr x
+                    else -> return x
                 }
             }
-            x
         }
 
-        parseTerm = {
+        private fun parseTerm(): Double {
             var x = parsePower()
             while (true) {
                 x = when {
                     eat('*') -> x * parsePower()
                     eat('/') -> {
                         val d = parsePower()
-                        if (d == 0.0) return@parseTerm Double.NaN
+                        if (d == 0.0) return Double.NaN
                         x / d
                     }
-                    eat('%') -> x % parsePower()
-                    else -> return@parseTerm x
+                    eat('%') -> {
+                        val d = parsePower()
+                        if (d == 0.0) return Double.NaN
+                        x % d
+                    }
+                    else -> return x
                 }
             }
-            x
         }
 
-        parsePower = {
+        private fun parsePower(): Double {
             var x = parseFactor()
             if (eat('^')) {
                 x = x.pow(parsePower())
             }
-            x
+            return x
         }
 
-        parseFactor = {
-            when {
-                eat('+') -> parseFactor()
-                eat('-') -> -parseFactor()
-                eat('(') -> {
-                    val v = parseExpr()
-                    require(eat(')'))
-                    v
-                }
-                expr.startsWith("sqrt(", pos) -> {
-                    pos += 5
-                    val v = parseExpr()
-                    require(eat(')'))
-                    sqrt(v)
-                }
-                else -> {
-                    val start = pos
-                    while (peek().isDigit() || peek() == '.') pos++
-                    require(pos > start)
-                    expr.substring(start, pos).toDouble()
-                }
+        private fun parseFactor(): Double = when {
+            eat('+') -> parseFactor()
+            eat('-') -> -parseFactor()
+            eat('(') -> {
+                val v = parseExpr()
+                require(eat(')'))
+                v
+            }
+            expr.startsWith("sqrt(", pos) -> {
+                pos += 5
+                val v = parseExpr()
+                require(eat(')'))
+                sqrt(v)
+            }
+            else -> {
+                val start = pos
+                while (peek().isDigit() || peek() == '.') pos++
+                require(pos > start)
+                expr.substring(start, pos).toDouble()
             }
         }
-
-        val result = parseExpr()
-        if (pos == expr.length) result else null
-    }.getOrNull()
+    }
 }
