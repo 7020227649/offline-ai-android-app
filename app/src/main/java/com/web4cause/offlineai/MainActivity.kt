@@ -125,6 +125,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.pptButton.setOnClickListener {
+            if (!isBusy) {
+                startActivity(Intent(this, PresentationActivity::class.java))
+            }
+        }
+
         binding.sendButton.setOnClickListener {
             if (isGenerating) {
                 requestStopGeneration()
@@ -749,7 +755,7 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
-        val options = mutableListOf("Copy", "Share", "Open as Mind Map")
+        val options = mutableListOf("Copy", "Share", "Open as Mind Map", "Create PPT")
         if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
             options.add("Retry")
         }
@@ -773,6 +779,13 @@ class MainActivity : AppCompatActivity() {
                         val intent = Intent(this, MindMapActivity::class.java).apply {
                             putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Mind Map")
                             putExtra(MindMapActivity.EXTRA_INITIAL_OUTLINE, message.text)
+                        }
+                        startActivity(intent)
+                    }
+                    "Create PPT" -> {
+                        val intent = Intent(this, PresentationActivity::class.java).apply {
+                            putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Presentation")
+                            putExtra(PresentationActivity.EXTRA_INITIAL_TEXT, message.text)
                         }
                         startActivity(intent)
                     }

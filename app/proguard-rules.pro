@@ -4,6 +4,7 @@
 -keep class com.web4cause.offlineai.ChatMessage { *; }
 -keep class com.web4cause.offlineai.MindNode { *; }
 -keep class com.web4cause.offlineai.MindMapDocument { *; }
+-keep class com.web4cause.offlineai.SlideData { *; }
 
 # Keep ML Kit offline text recognition classes when shrinking is enabled
 -keep class com.google.mlkit.** { *; }

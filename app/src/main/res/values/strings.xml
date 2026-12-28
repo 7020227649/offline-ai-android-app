@@ -25,6 +25,13 @@
     <string name="edit_node_button">Rename</string>
     <string name="expand_ai_button">Expand AI</string>
     <string name="fit_map_button">Fit</string>
+    <string name="ppt_button">PPT</string>
+    <string name="ppt_studio_title">PPT Studio</string>
+    <string name="ppt_hint_status">Generate, edit, and export real .pptx slides</string>
+    <string name="ppt_topic_hint">Enter topic for presentation…</string>
+    <string name="add_slide_button">+ Slide</string>
+    <string name="export_ppt_button">Export .PPTX</string>
+    <string name="edit_slide_button">Edit</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="hint_message">Ask Offline Ai…</string>
@@ -35,5 +42,5 @@
     <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
     <string name="system_prompt_label">System Prompt</string>
-    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to load a local GGUF model, attach images (offline OCR), toggle Web: ON for live search, or open Mind Map to generate and edit visual mind maps.</string>
+    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to load a local GGUF model, attach images (offline OCR), toggle Web: ON for live search, open Mind Map, or tap PPT to create PowerPoint decks.</string>
 </resources>
