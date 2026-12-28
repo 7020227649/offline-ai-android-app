@@ -114,12 +114,6 @@ class MainActivity : AppCompatActivity() {
         }
         (binding.chatRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.chatRecyclerView.adapter = adapter
-        // Keep the latest streamed words visible whenever the keyboard opens or resizes the screen
-        binding.chatRecyclerView.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
-            if (bottom < oldBottom && messages.isNotEmpty()) {
-                scrollToBottom()
-            }
-        }
 
         updateWebToggleUi()
         updateThinkToggleUi()
@@ -234,37 +228,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pulseView(view: View) {
-        view.animate()
-            .scaleX(0.92f)
-            .scaleY(0.92f)
-            .setDuration(80)
-            .withEndAction {
-                view.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(140)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
-            }
-            .start()
+        // No-op: removed press animation for rock-solid Android 10 responsiveness.
     }
 
     private fun setStatusDotState(colorHex: Int, pulsing: Boolean) {
+        statusPulseAnim?.cancel()
         val dot = binding.statusDot
+        dot.alpha = 1f
         (dot.background as? GradientDrawable)?.setColor(colorHex)
-        if (pulsing) {
-            if (statusPulseAnim == null) {
-                statusPulseAnim = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
-                    duration = 650
-                    repeatMode = ValueAnimator.REVERSE
-                    repeatCount = ValueAnimator.INFINITE
-                }
-            }
-            if (statusPulseAnim?.isStarted != true) statusPulseAnim?.start()
-        } else {
-            statusPulseAnim?.cancel()
-            dot.alpha = 1f
-        }
     }
 
     private fun showLastCrashIfAny() {
@@ -462,15 +433,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     "Image ready (${processed.width}×${processed.height}) • No text detected"
                 }
-                binding.attachmentPreviewBar.alpha = 0f
-                binding.attachmentPreviewBar.translationY = 16f
                 binding.attachmentPreviewBar.visibility = View.VISIBLE
-                binding.attachmentPreviewBar.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(200)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
             }.onFailure { err ->
                 addSystemNotice("Could not attach image: ${err.message}")
             }
@@ -918,15 +881,15 @@ class MainActivity : AppCompatActivity() {
                 engine.generateStream(promptTurns, genConfig) { chunk ->
                     buffer.append(chunk)
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 45L)) {
+                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 100L)) {
                         if (pendingUiUpdate.compareAndSet(false, true)) {
                             lastUiPostMs.set(now)
-                            val snapshotText = "${buffer} ▋"
+                            val snapshotText = buffer.toString()
                             runOnUiThread {
                                 pendingUiUpdate.set(false)
                                 if (!isFinishing && !isDestroyed) {
                                     adapter.updateMessageText(assistantIdx, snapshotText)
-                                    scrollToBottom()
+                                    binding.chatRecyclerView.scrollToPosition(assistantIdx)
                                 }
                             }
                         }
@@ -1316,17 +1279,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun scrollToBottom() {
         val lastIdx = messages.lastIndex
-        if (lastIdx < 0) return
-        binding.chatRecyclerView.post {
-            if (isFinishing || isDestroyed) return@post
-            val count = adapter.itemCount
-            if (count <= 0) return@post
-            runCatching {
-                binding.chatRecyclerView.scrollToPosition(count - 1)
-                if (binding.chatRecyclerView.canScrollVertically(1)) {
-                    binding.chatRecyclerView.scrollBy(0, 4096)
-                }
-            }
+        if (lastIdx >= 0 && !isFinishing && !isDestroyed) {
+            binding.chatRecyclerView.scrollToPosition(lastIdx)
         }
     }
 
