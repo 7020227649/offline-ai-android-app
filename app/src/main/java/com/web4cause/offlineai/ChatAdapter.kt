@@ -3,6 +3,7 @@ package com.web4cause.offlineai
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
@@ -33,9 +34,25 @@ class ChatAdapter(
     override fun onBindViewHolder(holder: MessageViewHolder, position: Int) {
         val msg = messages[position]
         val context = holder.itemView.context
+        val bubble = holder.binding.messageBubble
         val tv = holder.binding.messageText
+        val iv = holder.binding.messageImage
+
+        if (!msg.imagePath.isNullOrBlank()) {
+            val thumb = ImageAttachmentHelper.decodeThumbnail(msg.imagePath, maxDim = 512)
+            if (thumb != null) {
+                iv.setImageBitmap(thumb)
+                iv.visibility = View.VISIBLE
+            } else {
+                iv.visibility = View.GONE
+            }
+        } else {
+            iv.setImageDrawable(null)
+            iv.visibility = View.GONE
+        }
 
         tv.text = msg.text
+        tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
 
         val density = context.resources.displayMetrics.density
         val bg = GradientDrawable().apply {
@@ -47,13 +64,13 @@ class ChatAdapter(
                 )
             )
         }
-        tv.background = bg
+        bubble.background = bg
 
-        val lp = tv.layoutParams as FrameLayout.LayoutParams
+        val lp = bubble.layoutParams as FrameLayout.LayoutParams
         lp.gravity = if (msg.isUser) Gravity.END else Gravity.START
-        tv.layoutParams = lp
+        bubble.layoutParams = lp
 
-        tv.setOnLongClickListener {
+        bubble.setOnLongClickListener {
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) {
                 onMessageLongClick(messages[pos], pos)
@@ -68,7 +85,14 @@ class ChatAdapter(
         payloads: MutableList<Any>
     ) {
         if (payloads.contains(PAYLOAD_TEXT)) {
-            holder.binding.messageText.text = messages[position].text
+            val msg = messages[position]
+            holder.binding.messageText.text = msg.text
+            holder.binding.messageText.visibility =
+                if (msg.text.isEmpty() && holder.binding.messageImage.visibility == View.VISIBLE) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                }
         } else {
             super.onBindViewHolder(holder, position, payloads)
         }

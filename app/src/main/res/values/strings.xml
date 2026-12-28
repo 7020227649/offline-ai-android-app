@@ -10,13 +10,19 @@
     <string name="download_button">Download</string>
     <string name="load_button">Load</string>
     <string name="loaded_badge">Active</string>
+    <string name="attach_image_button">+ Image</string>
+    <string name="attached_image_desc">Attached image</string>
+    <string name="web_search_on">Web: ON</string>
+    <string name="web_search_off">Web: OFF</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="hint_message">Ask Offline Ai…</string>
     <string name="status_no_model">No model loaded • Tap Models</string>
+    <string name="status_searching">Searching the web…</string>
+    <string name="status_reading_image">Reading image (OCR)…</string>
     <string name="status_thinking">Thinking…</string>
     <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
     <string name="system_prompt_label">System Prompt</string>
-    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to download SmolLM2-135M, Qwen2.5-0.5B, or Qwen2.5-1.5B (or Import your own .gguf) to chat completely offline on Android 10+.</string>
+    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTap Models to load a local GGUF model. You can attach images (offline OCR reads text inside them) and toggle Web: ON to search the internet for live answers.</string>
 </resources>

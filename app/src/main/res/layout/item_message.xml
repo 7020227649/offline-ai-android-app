@@ -4,16 +4,38 @@
     android:layout_height="wrap_content"
     android:paddingVertical="4dp">
 
-    <TextView
-        android:id="@+id/messageText"
+    <LinearLayout
+        android:id="@+id/messageBubble"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:elevation="1dp"
-        android:lineSpacingMultiplier="1.15"
         android:maxWidth="310dp"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="10dp"
-        android:textColor="@color/text_primary"
-        android:textSize="15sp" />
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
+
+        <ImageView
+            android:id="@+id/messageImage"
+            android:layout_width="220dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/attached_image_desc"
+            android:maxHeight="220dp"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/messageText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:autoLink="web"
+            android:lineSpacingMultiplier="1.15"
+            android:maxWidth="286dp"
+            android:textColor="@color/text_primary"
+            android:textColorLink="#93C5FD"
+            android:textSize="15sp" />
+
+    </LinearLayout>
 
 </FrameLayout>

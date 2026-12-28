@@ -5,8 +5,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Persists chat history locally as JSON inside app-private filesDir.
- * Zero external dependencies and 100% offline.
+ * Persists chat history (including optional local image attachment paths)
+ * as JSON inside app-private filesDir. Zero external dependencies.
  */
 object ChatStorage {
     private const val FILE_NAME = "chat_history.json"
@@ -20,8 +20,15 @@ object ChatStorage {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val text = obj.optString("text", "")
-                if (text.isNotEmpty()) {
-                    add(ChatMessage(text = text, isUser = obj.optBoolean("isUser", false)))
+                val imagePath = obj.optString("imagePath", "").takeIf { it.isNotBlank() && File(it).exists() }
+                if (text.isNotEmpty() || imagePath != null) {
+                    add(
+                        ChatMessage(
+                            text = text,
+                            isUser = obj.optBoolean("isUser", false),
+                            imagePath = imagePath
+                        )
+                    )
                 }
             }
         }
@@ -34,11 +41,13 @@ object ChatStorage {
             val trimmed = messages.takeLast(MAX_SAVED_MESSAGES)
             val arr = JSONArray()
             for (msg in trimmed) {
-                arr.put(
-                    JSONObject()
-                        .put("text", msg.text)
-                        .put("isUser", msg.isUser)
-                )
+                val obj = JSONObject()
+                    .put("text", msg.text)
+                    .put("isUser", msg.isUser)
+                if (!msg.imagePath.isNullOrBlank()) {
+                    obj.put("imagePath", msg.imagePath)
+                }
+                arr.put(obj)
             }
             temp.writeText(arr.toString(), Charsets.UTF_8)
             if (file.exists()) file.delete()
@@ -50,6 +59,7 @@ object ChatStorage {
         runCatching {
             File(filesDir, FILE_NAME).delete()
             File(filesDir, "$FILE_NAME.tmp").delete()
+            File(filesDir, "attachments").deleteRecursively()
         }
     }
 }

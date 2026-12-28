@@ -2,3 +2,7 @@
 -keep class com.web4cause.offlineai.LocalModelEngine { *; }
 -keep class com.web4cause.offlineai.LocalModelEngine$TokenBridge { *; }
 -keep class com.web4cause.offlineai.ChatMessage { *; }
+
+# Keep ML Kit offline text recognition classes when shrinking is enabled
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**

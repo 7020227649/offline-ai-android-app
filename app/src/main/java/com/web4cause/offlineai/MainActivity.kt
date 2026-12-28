@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private var isBusy = false
     private var isGenerating = false
     private var stopRequested = false
+    private var pendingImage: ProcessedImage? = null
 
     companion object {
         private const val MAX_REDIRECTS = 5
@@ -55,8 +56,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val pickImageLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) {
+                attachImage(uri)
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Switch from splash launch theme to main app theme immediately
         setTheme(R.style.Theme_OfflineAi)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -72,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         (binding.chatRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.chatRecyclerView.adapter = adapter
 
+        updateWebToggleUi()
         loadSavedChatHistory()
         cleanupPartFiles()
         autoLoadLastModel()
@@ -90,11 +98,25 @@ class MainActivity : AppCompatActivity() {
 
         binding.clearChatButton.setOnClickListener {
             if (!isBusy) {
+                clearPendingImage(deleteFile = true)
                 conversationHistory.clear()
                 adapter.clear()
                 ChatStorage.clear(filesDir)
                 addSystemNotice(getString(R.string.welcome_message))
             }
+        }
+
+        binding.attachImageButton.setOnClickListener {
+            if (!isBusy) pickImageLauncher.launch("image/*")
+        }
+
+        binding.removeAttachmentButton.setOnClickListener {
+            clearPendingImage(deleteFile = true)
+        }
+
+        binding.webSearchToggleButton.setOnClickListener {
+            settings.webSearchEnabled = !settings.webSearchEnabled
+            updateWebToggleUi()
         }
 
         binding.sendButton.setOnClickListener {
@@ -112,6 +134,59 @@ class MainActivity : AppCompatActivity() {
             } else {
                 false
             }
+        }
+    }
+
+    private fun updateWebToggleUi() {
+        val enabled = settings.webSearchEnabled
+        binding.webSearchToggleButton.text = getString(
+            if (enabled) R.string.web_search_on else R.string.web_search_off
+        )
+        binding.webSearchToggleButton.alpha = if (enabled) 1.0f else 0.6f
+    }
+
+    private fun attachImage(uri: Uri) {
+        setBusy(true)
+        binding.statusText.text = getString(R.string.status_reading_image)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ImageAttachmentHelper.processImage(this@MainActivity, uri)
+            }
+            result.onSuccess { processed ->
+                clearPendingImage(deleteFile = true)
+                pendingImage = processed
+                val thumb = ImageAttachmentHelper.decodeThumbnail(processed.savedFile.absolutePath, maxDim = 160)
+                binding.attachmentPreviewImage.setImageBitmap(thumb)
+                binding.attachmentPreviewLabel.text = if (processed.extractedText.isNotEmpty()) {
+                    "Image ready (${processed.width}×${processed.height}) • ${processed.extractedText.length} chars OCR"
+                } else {
+                    "Image ready (${processed.width}×${processed.height}) • No text detected"
+                }
+                binding.attachmentPreviewBar.visibility = View.VISIBLE
+            }.onFailure { err ->
+                addSystemNotice("Could not attach image: ${err.message}")
+            }
+            restoreReadyStatus()
+            setBusy(false)
+        }
+    }
+
+    private fun clearPendingImage(deleteFile: Boolean) {
+        val prev = pendingImage
+        pendingImage = null
+        binding.attachmentPreviewImage.setImageDrawable(null)
+        binding.attachmentPreviewBar.visibility = View.GONE
+        if (deleteFile && prev != null) {
+            prev.savedFile.delete()
+        }
+    }
+
+    private fun restoreReadyStatus() {
+        val modelName = engine.currentModelName()
+        binding.statusText.text = if (modelName != null) {
+            getString(R.string.status_ready, modelName)
+        } else {
+            getString(R.string.status_no_model)
         }
     }
 
@@ -328,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         binding.loadModelButton.isEnabled = !busy
         binding.settingsButton.isEnabled = !busy
         binding.clearChatButton.isEnabled = !busy
+        binding.attachImageButton.isEnabled = !busy
         binding.sendButton.isEnabled = !busy || isGenerating
     }
 
@@ -338,6 +414,7 @@ class MainActivity : AppCompatActivity() {
         binding.loadModelButton.isEnabled = !generating
         binding.settingsButton.isEnabled = !generating
         binding.clearChatButton.isEnabled = !generating
+        binding.attachImageButton.isEnabled = !generating
         binding.sendButton.isEnabled = true
         binding.sendButton.text = getString(if (generating) R.string.stop else R.string.send)
     }
@@ -352,8 +429,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendMessage(overrideText: String? = null) {
         if (isBusy || isGenerating) return
-        val text = (overrideText ?: binding.messageInput.text?.toString().orEmpty()).trim()
-        if (text.isEmpty()) return
+        val attached = if (overrideText == null) pendingImage else null
+        val rawText = (overrideText ?: binding.messageInput.text?.toString().orEmpty()).trim()
+        if (rawText.isEmpty() && attached == null) return
 
         if (!engine.isModelLoaded()) {
             addSystemNotice("No model loaded yet. Tap Models to download or load one first.")
@@ -362,24 +440,62 @@ class MainActivity : AppCompatActivity() {
 
         if (overrideText == null) {
             binding.messageInput.setText("")
+            if (attached != null) {
+                clearPendingImage(deleteFile = false)
+            }
         }
-        val userMsg = ChatMessage(text = text, isUser = true)
+
+        val displayUserText = rawText.ifEmpty { "Describe/read this image." }
+        val userMsg = ChatMessage(
+            text = displayUserText,
+            isUser = true,
+            imagePath = attached?.savedFile?.absolutePath
+        )
         conversationHistory.add(userMsg)
         addChatBubble(userMsg)
 
         val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
-        val contextSnapshot = conversationHistory.takeLast(MAX_CONTEXT_TURNS)
         val genConfig = settings.loadGenerationConfig()
+        val doWebSearch = settings.webSearchEnabled
 
         stopRequested = false
         setGenerating(true)
-        binding.statusText.text = getString(R.string.status_thinking)
 
         val buffer = StringBuilder()
 
         lifecycleScope.launch {
+            // Optional live web search step
+            val searchResults = if (doWebSearch && !stopRequested) {
+                binding.statusText.text = getString(R.string.status_searching)
+                val query = buildSearchQuery(rawText, attached)
+                if (query.isNotBlank()) {
+                    withContext(Dispatchers.IO) { WebSearchClient.search(query) }
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
+            if (stopRequested) {
+                adapter.updateMessageText(assistantIdx, "[Stopped]")
+                stopRequested = false
+                restoreReadyStatus()
+                setGenerating(false)
+                return@launch
+            }
+
+            // Build grounded prompt for THIS turn without polluting saved chat history
+            val promptTurns = conversationHistory.takeLast(MAX_CONTEXT_TURNS).toMutableList()
+            val augmentedLast = buildAugmentedUserPrompt(displayUserText, attached, searchResults)
+            if (promptTurns.isNotEmpty()) {
+                promptTurns[promptTurns.lastIndex] = promptTurns.last().copy(text = augmentedLast)
+            }
+
+            binding.statusText.text = getString(R.string.status_thinking)
+
             val result = withContext(Dispatchers.IO) {
-                engine.generateStream(contextSnapshot, genConfig) { chunk ->
+                engine.generateStream(promptTurns, genConfig) { chunk ->
                     buffer.append(chunk)
                     val snapshotText = buffer.toString()
                     runOnUiThread {
@@ -391,17 +507,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val finalReply = buffer.toString().trim()
+            val rawReply = buffer.toString().trim()
+            val sourcesFooter = if (searchResults.isNotEmpty() && !stopRequested && rawReply.isNotEmpty()) {
+                WebSearchClient.formatSourcesFooter(searchResults)
+            } else {
+                ""
+            }
+
             result.onSuccess {
                 val displayText = when {
-                    finalReply.isNotEmpty() && stopRequested -> "$finalReply\n[Stopped]"
-                    finalReply.isNotEmpty() -> finalReply
+                    rawReply.isNotEmpty() && stopRequested -> "$rawReply\n[Stopped]"
+                    rawReply.isNotEmpty() -> "$rawReply$sourcesFooter"
                     stopRequested -> "[Stopped]"
                     else -> "(No response generated. Try rephrasing your prompt.)"
                 }
                 adapter.updateMessageText(assistantIdx, displayText)
-                if (finalReply.isNotEmpty()) {
-                    conversationHistory.add(ChatMessage(text = finalReply, isUser = false))
+                if (rawReply.isNotEmpty()) {
+                    conversationHistory.add(ChatMessage(text = displayText, isUser = false))
                 } else {
                     if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
                         conversationHistory.removeAt(conversationHistory.lastIndex)
@@ -417,14 +539,40 @@ class MainActivity : AppCompatActivity() {
             }
 
             stopRequested = false
-            val modelName = engine.currentModelName()
-            binding.statusText.text = if (modelName != null) {
-                getString(R.string.status_ready, modelName)
-            } else {
-                getString(R.string.status_no_model)
-            }
+            restoreReadyStatus()
             setGenerating(false)
         }
+    }
+
+    private fun buildSearchQuery(userText: String, attached: ProcessedImage?): String {
+        if (userText.isNotBlank()) return userText
+        return attached?.extractedText
+            ?.lineSequence()
+            ?.firstOrNull { it.trim().length > 3 }
+            ?.trim()
+            ?.take(80)
+            .orEmpty()
+    }
+
+    private fun buildAugmentedUserPrompt(
+        userText: String,
+        attached: ProcessedImage?,
+        searchResults: List<WebSearchResult>
+    ): String = buildString {
+        if (attached != null) {
+            append("[Attached image: ${attached.width}x${attached.height} px")
+            if (attached.extractedText.isNotEmpty()) {
+                append(". Text extracted from image via OCR:\n${attached.extractedText}")
+            } else {
+                append(". No readable text was detected in this image (local tiny models are text-only).")
+            }
+            append("]\n\n")
+        }
+        if (searchResults.isNotEmpty()) {
+            append(WebSearchClient.formatContext(searchResults))
+            append("\n\n")
+        }
+        append(userText)
     }
 
     private fun openWithRedirects(initialUrl: String): HttpURLConnection {
@@ -456,7 +604,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadModel(spec: ModelSpec) {
         val url = spec.downloadUrl ?: return
-        val requiredBytes = spec.approxSizeBytes + 50_000_000L // leave 50 MB headroom
+        val requiredBytes = spec.approxSizeBytes + 50_000_000L
         if (filesDir.usableSpace < requiredBytes) {
             addSystemNotice(
                 "Not enough storage to download ${spec.displayName}. " +
@@ -589,7 +737,6 @@ class MainActivity : AppCompatActivity() {
         val retryPrompt: String? = if (message.isUser) {
             message.text
         } else {
-            // Find the nearest preceding user prompt for Retry
             (position - 1 downTo 0)
                 .mapNotNull { adapter.messageAt(it) }
                 .firstOrNull { it.isUser }
