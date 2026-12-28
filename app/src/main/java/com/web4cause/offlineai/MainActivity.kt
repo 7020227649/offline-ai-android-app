@@ -38,7 +38,7 @@ class MainActivity : AppCompatActivity() {
     private val messages = mutableListOf<ChatMessage>()
     private val conversationHistory = mutableListOf<ChatMessage>()
     private lateinit var adapter: ChatAdapter
-    private val engine = LocalModelEngine()
+    private val engine get() = EngineHolder.engine
     private var isBusy = false
     private var isGenerating = false
     private var stopRequested = false
@@ -117,6 +117,12 @@ class MainActivity : AppCompatActivity() {
         binding.webSearchToggleButton.setOnClickListener {
             settings.webSearchEnabled = !settings.webSearchEnabled
             updateWebToggleUi()
+        }
+
+        binding.mindMapButton.setOnClickListener {
+            if (!isBusy) {
+                startActivity(Intent(this, MindMapActivity::class.java))
+            }
         }
 
         binding.sendButton.setOnClickListener {
@@ -743,7 +749,7 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
-        val options = mutableListOf("Copy", "Share")
+        val options = mutableListOf("Copy", "Share", "Open as Mind Map")
         if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
             options.add("Retry")
         }
@@ -762,6 +768,13 @@ class MainActivity : AppCompatActivity() {
                             putExtra(Intent.EXTRA_TEXT, message.text)
                         }
                         startActivity(Intent.createChooser(sendIntent, "Share message"))
+                    }
+                    "Open as Mind Map" -> {
+                        val intent = Intent(this, MindMapActivity::class.java).apply {
+                            putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Mind Map")
+                            putExtra(MindMapActivity.EXTRA_INITIAL_OUTLINE, message.text)
+                        }
+                        startActivity(intent)
                     }
                     "Retry" -> {
                         if (!retryPrompt.isNullOrBlank()) {
@@ -794,7 +807,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        engine.release()
+        if (isFinishing) {
+            engine.release()
+        }
         super.onDestroy()
     }
 }
