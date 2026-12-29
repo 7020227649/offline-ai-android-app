@@ -16,7 +16,7 @@ object ModelCatalog {
     const val MIN_MODEL_BYTES = 1_000_000L
 
     /**
-     * Verified Hugging Face GGUF models (all Q4_K_M and <= 1.5 GB).
+     * Verified Hugging Face GGUF models (all Q4_K_M and <= 2.5 GB).
      * Ordered from smallest/fastest to largest/smartest.
      */
     val builtInModels: List<ModelSpec> = listOf(
@@ -99,6 +99,54 @@ object ModelCatalog {
             fileName = "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
             approxSizeBytes = 1_117_320_800L
+        ),
+        ModelSpec(
+            id = "granite-3.1-2b",
+            displayName = "Granite-3.1-2B-Instruct",
+            subtitle = "IBM RAG & summaries (6+ GB RAM)",
+            fileName = "granite-3.1-2b-instruct-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/granite-3.1-2b-instruct-GGUF/resolve/main/granite-3.1-2b-instruct-Q4_K_M.gguf",
+            approxSizeBytes = 1_545_295_424L
+        ),
+        ModelSpec(
+            id = "gemma-2-2b",
+            displayName = "Gemma-2-2B-Instruct",
+            subtitle = "Google's sharp 2B assistant (6+ GB RAM)",
+            fileName = "gemma-2-2b-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+            approxSizeBytes = 1_708_582_752L
+        ),
+        ModelSpec(
+            id = "llama-3.2-3b",
+            displayName = "Llama-3.2-3B-Instruct",
+            subtitle = "Meta's compact 3B flagship (6+ GB RAM)",
+            fileName = "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+            approxSizeBytes = 2_019_377_696L
+        ),
+        ModelSpec(
+            id = "qwen2.5-3b",
+            displayName = "Qwen2.5-3B-Instruct",
+            subtitle = "Best overall under 2.5 GB (6+ GB RAM)",
+            fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
+            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            approxSizeBytes = 2_104_932_768L
+        ),
+        ModelSpec(
+            id = "qwen2.5-coder-3b",
+            displayName = "Qwen2.5-Coder-3B",
+            subtitle = "Best coding under 2.5 GB (6+ GB RAM)",
+            fileName = "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+            approxSizeBytes = 2_104_932_800L
+        ),
+        ModelSpec(
+            id = "phi-3.5-mini",
+            displayName = "Phi-3.5-mini-Instruct",
+            subtitle = "Microsoft 3.8B reasoning (8+ GB RAM)",
+            fileName = "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+            approxSizeBytes = 2_393_232_672L
         )
     )
 
