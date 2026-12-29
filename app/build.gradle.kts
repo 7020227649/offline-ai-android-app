@@ -11,8 +11,8 @@ android {
         applicationId = "com.web4cause.offlineai"
         minSdk = 29 // Android 10+
         targetSdk = 34
-        versionCode = 29
-        versionName = "2.8.0"
+        versionCode = 30
+        versionName = "2.9.0"
     }
 
     // Build slim per-ABI APKs (~half the download size!) plus a universal fallback.
@@ -85,5 +85,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("androidx.biometric:biometric:1.1.0")
     testImplementation("junit:junit:4.13.2")
 }

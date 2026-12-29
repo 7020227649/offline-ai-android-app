@@ -196,4 +196,13 @@ class CoreLogicTest {
         assertEquals("", PromptTemplates.all.first().systemPrompt)
         assertTrue(PromptTemplates.all.size >= 5)
     }
+
+    @Test
+    fun localRag_stemmingNormalizesCommonSuffixes() {
+        assertEquals("donat", LocalRagEngine.stem("donations").removeSuffix("ion"))
+        assertEquals("website", LocalRagEngine.stem("websites"))
+        assertEquals("runn", LocalRagEngine.stem("running"))
+        assertEquals("applicat", LocalRagEngine.stem("applications").removeSuffix("ion"))
+        assertEquals("city", LocalRagEngine.stem("cities"))
+    }
 }

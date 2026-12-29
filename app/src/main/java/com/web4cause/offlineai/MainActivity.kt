@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lastSpeedText: String? = null
+    private var sessionUnlocked = false
 
     companion object {
         private const val MAX_REDIRECTS = 5
@@ -124,6 +125,8 @@ class MainActivity : AppCompatActivity() {
         if (settings.jarvisAlwaysOnEnabled && !JarvisForegroundService.isRunning()) {
             JarvisForegroundService.start(this)
         }
+        maybeAuthenticateAppLock()
+        handleIncomingIntent(intent)
 
         binding.chatsButton.setOnClickListener {
             if (!isBusy) showChatsDialog()
@@ -233,6 +236,88 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        incoming ?: return
+        if (incoming.getBooleanExtra(OfflineAiWidgetProvider.EXTRA_START_VOICE, false)) {
+            incoming.removeExtra(OfflineAiWidgetProvider.EXTRA_START_VOICE)
+            if (!isBusy && !isGenerating) launchVoiceInput()
+            return
+        }
+        if (incoming.action != Intent.ACTION_SEND) return
+        val mime = incoming.type.orEmpty().lowercase(Locale.US)
+        when {
+            mime.startsWith("image/") -> {
+                @Suppress("DEPRECATION")
+                val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+                attachImage(uri)
+            }
+            mime == "application/pdf" ||
+                mime.contains("wordprocessingml") ||
+                mime.contains("spreadsheetml") -> {
+                @Suppress("DEPRECATION")
+                val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+                indexDocument(uri)
+            }
+            mime.startsWith("text/") -> {
+                val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                if (!sharedText.isNullOrEmpty()) {
+                    binding.messageInput.setText(sharedText)
+                    binding.messageInput.setSelection(sharedText.length)
+                    Toast.makeText(this, "Shared text ready — tap Send!", Toast.LENGTH_SHORT).show()
+                } else {
+                    @Suppress("DEPRECATION")
+                    val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    if (uri != null) indexDocument(uri)
+                }
+            }
+        }
+    }
+
+    private fun canUseAppLock(): Boolean {
+        val mgr = androidx.biometric.BiometricManager.from(this)
+        val allowed = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        return mgr.canAuthenticate(allowed) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    private fun maybeAuthenticateAppLock() {
+        if (!settings.appLockEnabled || sessionUnlocked) return
+        if (!canUseAppLock()) {
+            sessionUnlocked = true
+            return
+        }
+        val executor = androidx.core.content.ContextCompat.getMainExecutor(this)
+        val prompt = androidx.biometric.BiometricPrompt(
+            this,
+            executor,
+            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                    sessionUnlocked = true
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    Toast.makeText(this@MainActivity, "Unlock required: $errString", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            }
+        )
+        val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Offline Ai")
+            .setSubtitle("Verify to view private chats & documents")
+            .setAllowedAuthenticators(
+                androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        runCatching { prompt.authenticate(info) }.onFailure { sessionUnlocked = true }
     }
 
     private fun updateWebToggleUi() {
@@ -1023,6 +1108,19 @@ class MainActivity : AppCompatActivity() {
         val threadCountBtn = view.findViewById<Button>(R.id.threadCountButton)
         val voiceLangBtn = view.findViewById<Button>(R.id.voiceLangButton)
         val checkUpdatesBtn = view.findViewById<Button>(R.id.checkUpdatesButton)
+        val appLockBtn = view.findViewById<Button>(R.id.appLockButton)
+
+        var selectedAppLock = settings.appLockEnabled
+        fun appLockLabel(on: Boolean) = if (on) "App Lock: ON (Fingerprint / PIN)" else "App Lock: OFF"
+        appLockBtn.text = appLockLabel(selectedAppLock)
+        appLockBtn.setOnClickListener {
+            if (!selectedAppLock && !canUseAppLock()) {
+                Toast.makeText(this, "Set up a phone PIN or fingerprint first.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            selectedAppLock = !selectedAppLock
+            appLockBtn.text = appLockLabel(selectedAppLock)
+        }
 
         val threadOptions = intArrayOf(0, 2, 4, 6, 8)
         var selectedThreads = settings.threadCount
@@ -1106,6 +1204,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 settings.threadCount = selectedThreads
                 settings.voiceLanguageTag = langOptions[selectedLangIdx].first
+                settings.appLockEnabled = selectedAppLock
+                if (selectedAppLock) sessionUnlocked = true
                 applyTtsLanguage()
                 addSystemNotice(
                     String.format(

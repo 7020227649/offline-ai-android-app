@@ -159,6 +159,7 @@ class PicoClawActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+            OfflineAiWidgetProvider.refreshAll(this)
             refreshStatus()
         }
 
@@ -419,6 +420,7 @@ class PicoClawActivity : AppCompatActivity() {
                 } else {
                     JarvisForegroundService.stop(this)
                 }
+                OfflineAiWidgetProvider.refreshAll(this)
                 refreshStatus()
                 Toast.makeText(this, "Saved Jarvis settings!", Toast.LENGTH_SHORT).show()
             }

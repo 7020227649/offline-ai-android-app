@@ -11,6 +11,15 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.9.0`
+- **Share-to-Offline-Ai (`ACTION_SEND`):** Share text, URLs, images, PDFs, `.docx`, or `.xlsx` from any Android app directly into Offline Ai.
+- **Quick Settings Tile (`Jarvis AI`):** Toggle Jarvis WhatsApp Business auto-reply ON/OFF with one swipe from the notification shade.
+- **Home-Screen Widget:** Sleek dark-glass widget with one-tap **Ask AI**, **Mic**, and live **Jarvis: ON/OFF** shortcut.
+- **Optional Biometric / PIN App Lock:** Protect private chats, docs, and leads using Fingerprint / Face / Device PIN inside **Settings**.
+- **Smarter RAG Recall:** Pure-Kotlin stemming + synonym expansion (`ngo ↔ nonprofit ↔ charity`, `salary ↔ compensation`, `job ↔ vacancy`, `remote ↔ wfh`, `80g ↔ tax`).
+- **Rotation Safety:** Added `configChanges` so active streaming replies survive screen rotation without restarting.
+- **Automated GitHub Releases:** Pushing a `v*` tag automatically publishes a GitHub Release with all split APKs attached for the in-app **Check Updates** button.
+
 ## What's New in `v2.8.0`
 - **Performance & Memory Safety:** CPU thread tuner (`Auto / 2 / 4 / 6 / 8`), 1-tap **Benchmark** button (saves `tok/s` per model in **Models**), live RAM indicator, `onTrimMemory()` low-memory protection, and **split per-ABI APKs** (`arm64-v8a` / `armeabi-v7a` nearly half the size + universal APK).
 - **Rich Chat UX:** **Edit & Re-run** user prompts, **Pin / Unpin** messages (`⭐`), **View Pinned**, **Export full chat thread** (`.md` / `.docx`), aligned **Markdown tables**, 1-tap **Copy Code Block**, and optional **Prompt Templates** (default stays blank `""`).

@@ -40,6 +40,22 @@ object LocalRagEngine {
         "hi", "hey", "hello", "ok", "okay", "yes", "no", "bye", "thanks", "thank"
     )
 
+    private val SYNONYMS: Map<String, List<String>> = mapOf(
+        "ngo" to listOf("nonprofit", "charity", "trust", "foundation"),
+        "nonprofit" to listOf("ngo", "charity", "trust"),
+        "salary" to listOf("compensation", "pay", "stipend", "wage", "ctc"),
+        "compensation" to listOf("salary", "pay", "stipend"),
+        "job" to listOf("vacancy", "role", "hiring", "career", "opening"),
+        "vacancy" to listOf("job", "opening", "role"),
+        "cost" to listOf("price", "pricing", "fee", "charge"),
+        "price" to listOf("cost", "pricing", "fee"),
+        "resume" to listOf("cv", "biodata"),
+        "cv" to listOf("resume"),
+        "remote" to listOf("wfh", "virtual", "home"),
+        "80g" to listOf("tax", "exemption", "receipt"),
+        "grant" to listOf("funding", "proposal", "csr")
+    )
+
     private val TOKEN_REGEX = Regex("[a-z0-9]+")
     private val PDF_TEXT_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")""")
     private val PDF_TEXT_ARRAY_REGEX = Regex("""\[(.*?)\]\s*TJ""", RegexOption.DOT_MATCHES_ALL)
@@ -132,11 +148,20 @@ object LocalRagEngine {
         val nDocs = allChunks.size.toDouble()
         val avgLen = allChunks.map { it.tokens.size }.average().coerceAtLeast(1.0)
 
+        // Build weighted query map: exact stemmed tokens (1.0) + synonyms (0.55)
+        val weightedQuery = HashMap<String, Double>()
+        for (qt in queryTokens) {
+            weightedQuery[qt] = 1.0
+            SYNONYMS[qt]?.forEach { syn ->
+                val stemmed = stem(syn)
+                weightedQuery.putIfAbsent(stemmed, 0.55)
+            }
+        }
+
         // Document frequency per query term (use Sets for fast membership checks)
-        val uniqueQueryTokens = queryTokens.toSet()
         val chunkTokenSets = allChunks.map { it.tokens.toSet() }
         val dfMap = HashMap<String, Int>()
-        for (qt in uniqueQueryTokens) {
+        for (qt in weightedQuery.keys) {
             dfMap[qt] = chunkTokenSets.count { qt in it }
         }
 
@@ -148,12 +173,12 @@ object LocalRagEngine {
             for (t in chunk.tokens) tfMap[t] = (tfMap[t] ?: 0) + 1
 
             var score = 0.0
-            for (qt in uniqueQueryTokens) {
+            for ((qt, weight) in weightedQuery) {
                 val tf = tfMap[qt]?.toDouble() ?: continue
                 val df = dfMap[qt]?.toDouble() ?: 0.0
                 val idf = ln(1.0 + (nDocs - df + 0.5) / (df + 0.5))
                 val denom = tf + k1 * (1.0 - b + b * (len / avgLen))
-                score += idf * ((tf * (k1 + 1.0)) / denom)
+                score += weight * idf * ((tf * (k1 + 1.0)) / denom)
             }
             if (score > 0.0) chunk to score else null
         }.sortedByDescending { it.second }.take(topK)
@@ -180,10 +205,20 @@ object LocalRagEngine {
         return chunks.filter { it.isNotEmpty() }
     }
 
+    internal fun stem(word: String): String = when {
+        word.length > 5 && word.endsWith("ies") -> word.dropLast(3) + "y"
+        word.length > 5 && word.endsWith("ing") -> word.dropLast(3)
+        word.length > 4 && word.endsWith("ed") -> word.dropLast(2)
+        word.length > 4 && (word.endsWith("sses") || word.endsWith("shes") || word.endsWith("ches") || word.endsWith("xes") || word.endsWith("zes")) -> word.dropLast(2)
+        word.length > 3 && word.endsWith("s") && !word.endsWith("ss") -> word.dropLast(1)
+        else -> word
+    }
+
     internal fun tokenize(text: String): List<String> {
         return TOKEN_REGEX.findAll(text.lowercase(Locale.US))
             .map { it.value }
             .filter { it.length >= 2 && it !in STOP_WORDS }
+            .map { stem(it) }
             .toList()
     }
 

@@ -26,6 +26,7 @@ class AppSettings(context: Context) {
         private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
         private const val KEY_THREAD_COUNT = "cpu_thread_count"
         private const val KEY_VOICE_LANG = "voice_language_tag"
+        private const val KEY_APP_LOCK = "app_lock_enabled"
         private const val KEY_JARVIS_MEDIA_ACK = "jarvis_media_ack_enabled"
         private const val KEY_BENCH_PREFIX = "bench_toks_"
         private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
@@ -121,6 +122,12 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_VOICE_LANG, "").orEmpty()
         set(value) {
             prefs.edit().putString(KEY_VOICE_LANG, value).apply()
+        }
+
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean(KEY_APP_LOCK, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_APP_LOCK, value).apply()
         }
 
     var jarvisMediaAckEnabled: Boolean
