@@ -130,42 +130,84 @@ object BusinessKnowledge {
         }.trim()
     }
 
-    /** Smart offline fallback reply when no local LLM is loaded yet. */
-    fun quickFallbackReply(query: String, assistantName: String, includeIntro: Boolean): String {
+    /** Infers the active topic slug for lightweight multi-turn fallback continuity. */
+    fun detectTopic(query: String): String? {
         val lower = query.lowercase(Locale.US)
-        val intro = if (includeIntro) "Hi! I'm $assistantName, Sagar Deshmukh's assistant. " else ""
         return when {
             lower.contains("pricing") || lower.contains("price") || lower.contains("cost") ||
                 lower.contains("how much") || lower.contains("plan") || lower.contains("boost") ||
-                lower.contains("spotlight") || lower.contains("active candidate") ->
-                "${intro}Pricing at https://globalsocialworkjobs.com/pricing:\n" +
-                    "• Job seekers: ₹0 Free Forever (optional ₹19 1-Day Spotlight or ₹199/mo Active Candidate)\n" +
-                    "• NGOs/Employers: FREE till 31st March 2027 (standard free plan: 5 jobs + 2 internships/mo)."
+                lower.contains("spotlight") || lower.contains("active candidate") -> "pricing"
 
             lower.contains("register") || lower.contains("sign up") || lower.contains("signup") ||
                 lower.contains("create account") || lower.contains("how to post") ||
                 (lower.contains("post") && lower.contains("job")) || lower.contains("employer") ||
-                lower.contains("hiring") ->
+                lower.contains("hiring") -> "registration"
+
+            lower.contains("web4cause") || lower.contains("website") || lower.contains("seo") ||
+                lower.contains("80g") || lower.contains("12a") || lower.contains("darpan") ||
+                lower.contains("razorpay") || lower.contains("donation") -> "web4cause"
+
+            lower.contains("job") || lower.contains("vacancy") || lower.contains("internship") ||
+                lower.contains("msw") || lower.contains("bsw") || lower.contains("fresher") ||
+                lower.contains("globalsocialworkjobs") -> "jobs"
+
+            else -> null
+        }
+    }
+
+    /** Smart offline fallback reply when no local LLM is loaded yet (supports topic follow-ups). */
+    fun quickFallbackReply(
+        query: String,
+        assistantName: String,
+        includeIntro: Boolean,
+        previousTopic: String? = null,
+        isDelayedTakeover: Boolean = false
+    ): String {
+        val lower = query.lowercase(Locale.US)
+        val intro = if (includeIntro) {
+            if (isDelayedTakeover) {
+                "Hi! I'm $assistantName, Sagar Deshmukh's assistant — Sagar is away right now, so I'm helping in the meantime. "
+            } else {
+                "Hi! I'm $assistantName, Sagar Deshmukh's assistant. "
+            }
+        } else {
+            ""
+        }
+
+        val isFollowUp = lower.contains("how much") || lower.contains("cost") || lower.contains("price") ||
+            lower.contains("link") || lower.contains("share") || lower.contains("yes") ||
+            lower.contains("details") || lower.contains("more info") || lower.contains("how do i") ||
+            lower.contains("steps")
+
+        val topic = detectTopic(query) ?: if (isFollowUp) previousTopic else null
+
+        return when {
+            topic == "pricing" ->
+                "${intro}Pricing at https://globalsocialworkjobs.com/pricing:\n" +
+                    "• Job seekers: ₹0 Free Forever (optional ₹19 1-Day Spotlight or ₹199/mo Active Candidate)\n" +
+                    "• NGOs/Employers: FREE till 31st March 2027 (standard free plan: 5 jobs + 2 internships/mo)."
+
+            topic == "registration" ->
                 "${intro}Here's how an NGO can register & post jobs FREE at https://globalsocialworkjobs.com/:\n" +
                     "1) Tap Sign up (email or Google/LinkedIn)\n" +
                     "2) Choose NGO / Employer & complete org profile for verification\n" +
                     "3) Open your ATS Dashboard → Post a Job / Internship\n" +
                     "It syncs to Google Jobs & our WhatsApp/Telegram channels! (Completely FREE till 31st March 2027.)"
 
-            lower.contains("web4cause") || lower.contains("website") || lower.contains("seo") ||
-                lower.contains("80g") || lower.contains("razorpay") || lower.contains("donation") ->
+            topic == "web4cause" ->
                 "${intro}Web4Cause (https://web4cause.com/) builds fast NGO/nonprofit websites with 12A/80G compliance, Darpan ID displays, NGO SEO, Razorpay UPI donations, and instant 80G receipts. Share your NGO details and Sagar will reply shortly!"
 
-            lower.contains("job") || lower.contains("vacancy") || lower.contains("internship") ||
-                lower.contains("msw") || lower.contains("bsw") || lower.contains("fresher") ||
-                lower.contains("globalsocialworkjobs") ->
+            topic == "jobs" ->
                 "${intro}Browse verified NGO, CSR, MSW, BSW & internship openings 100% FREE (no placement fees) at https://globalsocialworkjobs.com/ — you can also join the free WhatsApp channel for instant alerts!"
 
             lower.contains("fee") || lower.contains("charge") || lower.contains("scam") || lower.contains("free") ->
                 "${intro}Global Social Work Jobs (https://globalsocialworkjobs.com/) is 100% FREE for job seekers with a strict zero-fee anti-scam policy. For NGO websites/SEO, visit https://web4cause.com/."
 
+            lower.contains("thank") || lower.contains("thanks") ->
+                "You're welcome! Let me know if you need anything else—Sagar will also follow up as soon as he's free."
+
             else ->
-                "${intro}I received your message! For NGO websites/SEO: https://web4cause.com/ • For free verified NGO/MSW/BSW jobs: https://globalsocialworkjobs.com/. Sagar will follow up soon."
+                "${intro}I received your message! Could you tell me if this is about an NGO website/SEO (https://web4cause.com/) or NGO/MSW/BSW jobs (https://globalsocialworkjobs.com/)? Sagar will follow up soon."
         }
     }
 

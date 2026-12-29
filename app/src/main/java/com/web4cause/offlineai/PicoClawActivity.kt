@@ -197,6 +197,13 @@ class PicoClawActivity : AppCompatActivity() {
         binding.jarvisStatusText.text = buildString {
             append("Target: $targetLabel\n")
             append("Ignores Xiaomi Dual App clones & other WhatsApps.\n")
+            append("Wait before takeover: ${if (settings.jarvisDelaySeconds == 0) "Instant (0s)" else "${settings.jarvisDelaySeconds}s"}")
+            append(" • Auto-pause: ${settings.jarvisPauseMinutes}m\n")
+            val pending = JarvisAutoReplyService.pendingCount()
+            val paused = JarvisAutoReplyService.activePausedCount()
+            if (pending > 0 || paused > 0) {
+                append("Waiting to reply: $pending • Paused chats: $paused\n")
+            }
             append("Notification Access: ${if (notifOk) "GRANTED ✓" else "NOT GRANTED (tap below)"}\n")
             append("Groups: ${if (settings.jarvisIgnoreGroups) "Ignored" else "Replying"}")
         }
@@ -240,10 +247,30 @@ class PicoClawActivity : AppCompatActivity() {
             text = "Ignore group chats"
             isChecked = settings.jarvisIgnoreGroups
         }
+        val delayOptions = intArrayOf(0, 30, 60, 120)
+        var selectedDelay = delayOptions.minByOrNull { kotlin.math.abs(it - settings.jarvisDelaySeconds) } ?: 60
+        val delayLabel = android.widget.TextView(this).apply {
+            text = "Wait before Jarvis replies (cancels if you reply first):"
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 12f
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val delayBtn = android.widget.Button(this).apply {
+            fun label(sec: Int) = if (sec == 0) "Delay: Instant (0s)" else "Delay: ${sec}s (${if (sec == 60) "1 min — recommended" else "${sec} sec"})"
+            text = label(selectedDelay)
+            isAllCaps = false
+            setOnClickListener {
+                val nextIdx = (delayOptions.indexOf(selectedDelay) + 1) % delayOptions.size
+                selectedDelay = delayOptions[nextIdx]
+                text = label(selectedDelay)
+            }
+        }
         box.addView(nameInput)
         box.addView(rulesInput)
         box.addView(targetBtn)
         box.addView(ignoreGroupsCb)
+        box.addView(delayLabel)
+        box.addView(delayBtn)
 
         AlertDialog.Builder(this)
             .setTitle("Setup Jarvis Auto-Reply")
@@ -269,6 +296,7 @@ class PicoClawActivity : AppCompatActivity() {
                     JarvisAutoReplyService.PKG_WHATSAPP_NORMAL
                 }
                 settings.jarvisIgnoreGroups = ignoreGroupsCb.isChecked
+                settings.jarvisDelaySeconds = selectedDelay
                 refreshStatus()
                 Toast.makeText(this, "Saved Jarvis settings!", Toast.LENGTH_SHORT).show()
             }

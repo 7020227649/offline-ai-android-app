@@ -26,10 +26,14 @@ class AppSettings(context: Context) {
         private const val KEY_JARVIS_TARGET_PKG = "jarvis_target_pkg"
         private const val KEY_JARVIS_IGNORE_GROUPS = "jarvis_ignore_groups"
         private const val KEY_JARVIS_RULES = "jarvis_rules"
+        private const val KEY_JARVIS_DELAY_SECONDS = "jarvis_delay_seconds"
+        private const val KEY_JARVIS_PAUSE_MINUTES = "jarvis_pause_minutes"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
         const val DEFAULT_SYSTEM_PROMPT = ""
+        const val DEFAULT_JARVIS_DELAY_SECONDS = 60
+        const val DEFAULT_JARVIS_PAUSE_MINUTES = 15
     }
 
     fun loadGenerationConfig(): GenerationConfig = GenerationConfig(
@@ -99,5 +103,17 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_JARVIS_RULES, "")?.trim().orEmpty()
         set(value) {
             prefs.edit().putString(KEY_JARVIS_RULES, value.trim()).apply()
+        }
+
+    var jarvisDelaySeconds: Int
+        get() = prefs.getInt(KEY_JARVIS_DELAY_SECONDS, DEFAULT_JARVIS_DELAY_SECONDS).coerceIn(0, 300)
+        set(value) {
+            prefs.edit().putInt(KEY_JARVIS_DELAY_SECONDS, value.coerceIn(0, 300)).apply()
+        }
+
+    var jarvisPauseMinutes: Int
+        get() = prefs.getInt(KEY_JARVIS_PAUSE_MINUTES, DEFAULT_JARVIS_PAUSE_MINUTES).coerceIn(1, 120)
+        set(value) {
+            prefs.edit().putInt(KEY_JARVIS_PAUSE_MINUTES, value.coerceIn(1, 120)).apply()
         }
 }

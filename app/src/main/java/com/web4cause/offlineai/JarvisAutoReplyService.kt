@@ -9,27 +9,53 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * On-device Jarvis Auto-Reply Assistant for WhatsApp Business.
  *
- * Strictly isolates the selected WhatsApp package (default: com.whatsapp.w4b)
- * AND the primary Android user profile (Process.myUserHandle() == User 0),
- * so Xiaomi MIUI/HyperOS Dual App clones (User 999) and other WhatsApp copies
- * are completely ignored.
+ * - Strictly locks to the selected WhatsApp package (default: com.whatsapp.w4b)
+ *   AND the primary Android user profile (Process.myUserHandle() == User 0),
+ *   so Xiaomi MIUI/HyperOS Dual App clones (User 999) are completely ignored.
+ * - "Human First" delayed takeover (default 60s): waits for you to answer first;
+ *   cancels automatically if you open/read the chat, reply yourself, or dismiss it.
+ * - Message batching: combines rapid consecutive messages into one smart reply.
+ * - Per-contact multi-turn memory + topic tracking for natural follow-up answers.
+ * - Auto-pause when you jump into a chat so Jarvis never talks over you.
  */
 class JarvisAutoReplyService : NotificationListenerService() {
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private class PendingConversation(
+        val sender: String,
+        val notificationKey: String,
+        val bufferedMessages: MutableList<String>,
+        var replyAction: Notification.Action,
+        var remoteInput: RemoteInput,
+        var fireAtMs: Long,
+        var scheduledFuture: ScheduledFuture<*>? = null
+    )
+
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val lastReplyTimeBySender = ConcurrentHashMap<String, Long>()
     private val lastSeenSignature = ConcurrentHashMap<String, String>()
     private val greetedSenders = ConcurrentHashMap.newKeySet<String>()
     private val inFlightSenders = ConcurrentHashMap.newKeySet<String>()
+    private val pausedUntilBySender = ConcurrentHashMap<String, Long>()
+    private val pendingBySender = ConcurrentHashMap<String, PendingConversation>()
+    private val keyToSender = ConcurrentHashMap<String, String>()
+    private val historyBySender = ConcurrentHashMap<String, ArrayDeque<ChatMessage>>()
+    private val lastTopicBySender = ConcurrentHashMap<String, String>()
 
     companion object {
         const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         const val PKG_WHATSAPP_NORMAL = "com.whatsapp"
         private const val COOLDOWN_MS = 8_000L
+        private const val SELF_REPLY_SUPPRESS_WINDOW_MS = 5_000L
+        private const val BATCH_GRACE_MS = 8_000L
+        private const val MAX_BUFFERED_MESSAGES = 5
+        private const val MAX_BUFFERED_CHARS = 600
+        private const val MAX_TURNS_PER_SENDER = 8
         private const val MAX_TRACKED_SENDERS = 200
         private val NEW_MESSAGES_REGEX = Regex("""^\d+\s+new\s+messages?\b""", RegexOption.IGNORE_CASE)
         private val CLOSED_THINK_REGEX = Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -47,10 +73,56 @@ class JarvisAutoReplyService : NotificationListenerService() {
             "ringing...",
             "waiting for this message"
         )
+
+        @Volatile
+        private var activeInstance: JarvisAutoReplyService? = null
+
+        fun pendingCount(): Int = activeInstance?.pendingBySender?.size ?: 0
+
+        fun activePausedCount(): Int {
+            val svc = activeInstance ?: return 0
+            val now = System.currentTimeMillis()
+            return svc.pausedUntilBySender.values.count { it > now }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         runCatching { handleNotification(sbn) }
+    }
+
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int
+    ) {
+        runCatching { handleNotificationRemoved(sbn, reason) }
+    }
+
+    private fun handleNotificationRemoved(sbn: StatusBarNotification?, reason: Int) {
+        sbn ?: return
+        val settings = AppSettings(this)
+        if (sbn.packageName != settings.jarvisTargetPackage) return
+        if (sbn.user != Process.myUserHandle()) return
+
+        val sender = keyToSender.remove(sbn.key) ?: return
+        val now = System.currentTimeMillis()
+
+        // Ignore removals triggered by Jarvis's own direct reply.
+        val lastJarvisReply = lastReplyTimeBySender[sender] ?: 0L
+        if (now - lastJarvisReply < SELF_REPLY_SUPPRESS_WINDOW_MS) return
+
+        // Cancel pending takeover if user opened/read the chat or dismissed the notification.
+        cancelPending(sender)
+
+        if (reason == REASON_CLICK || reason == REASON_APP_CANCEL) {
+            val pauseMs = settings.jarvisPauseMinutes.toLong() * 60_000L
+            pausedUntilBySender[sender] = now + pauseMs
+        }
     }
 
     private fun handleNotification(sbn: StatusBarNotification?) {
@@ -79,6 +151,19 @@ class JarvisAutoReplyService : NotificationListenerService() {
         val sender = extras.getString(Notification.EXTRA_CONVERSATION_TITLE)
             ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: return
+
+        val now = System.currentTimeMillis()
+
+        // Detect when the user themselves just replied from the notification shade.
+        if (isLatestMessageFromSelf(extras)) {
+            val lastJarvisReply = lastReplyTimeBySender[sender] ?: 0L
+            if (now - lastJarvisReply >= SELF_REPLY_SUPPRESS_WINDOW_MS) {
+                cancelPending(sender)
+                pausedUntilBySender[sender] = now + settings.jarvisPauseMinutes.toLong() * 60_000L
+            }
+            return
+        }
+
         val incomingText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (incomingText.isEmpty()) return
 
@@ -94,8 +179,13 @@ class JarvisAutoReplyService : NotificationListenerService() {
         lastSeenSignature[sender] = sig
         pruneCachesIfNeeded()
 
-        // Avoid rapid loops or concurrent double-replies for the same contact
-        val now = System.currentTimeMillis()
+        // Respect human-takeover pause when user recently joined this chat.
+        val pausedUntil = pausedUntilBySender[sender] ?: 0L
+        if (now < pausedUntil) {
+            return
+        }
+
+        // Avoid rapid loops right after Jarvis replied.
         val prev = lastReplyTimeBySender[sender] ?: 0L
         if (now - prev < COOLDOWN_MS) return
 
@@ -103,42 +193,156 @@ class JarvisAutoReplyService : NotificationListenerService() {
         val replyPair = findReplyAction(notification) ?: return
         val (replyAction, remoteInput) = replyPair
 
+        keyToSender[sbn.key] = sender
+
+        val delayMs = settings.jarvisDelaySeconds.toLong() * 1000L
+
+        synchronized(pendingBySender) {
+            val existing = pendingBySender[sender]
+            if (existing != null) {
+                // Batch rapid consecutive messages from the same sender into one thoughtful reply.
+                val lastBuffered = existing.bufferedMessages.lastOrNull()
+                if (!incomingText.equals(lastBuffered, ignoreCase = true) &&
+                    existing.bufferedMessages.size < MAX_BUFFERED_MESSAGES
+                ) {
+                    existing.bufferedMessages.add(incomingText)
+                }
+                existing.replyAction = replyAction
+                existing.remoteInput = remoteInput
+
+                // If timer is almost up (< 8s left), extend briefly so we don't cut them off mid-thought.
+                val remaining = existing.fireAtMs - now
+                if (delayMs > 0L && remaining < BATCH_GRACE_MS) {
+                    existing.scheduledFuture?.cancel(false)
+                    existing.fireAtMs = now + BATCH_GRACE_MS
+                    existing.scheduledFuture = scheduleReplyTask(sender, BATCH_GRACE_MS)
+                }
+                return
+            }
+
+            if (inFlightSenders.contains(sender)) return
+
+            val pending = PendingConversation(
+                sender = sender,
+                notificationKey = sbn.key,
+                bufferedMessages = mutableListOf(incomingText),
+                replyAction = replyAction,
+                remoteInput = remoteInput,
+                fireAtMs = now + delayMs
+            )
+            pendingBySender[sender] = pending
+            pending.scheduledFuture = scheduleReplyTask(sender, delayMs)
+        }
+    }
+
+    private fun scheduleReplyTask(sender: String, delayMs: Long): ScheduledFuture<*>? {
+        return runCatching {
+            scheduler.schedule({ processPendingReply(sender) }, delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        }.onFailure {
+            synchronized(pendingBySender) { pendingBySender.remove(sender) }
+        }.getOrNull()
+    }
+
+    private fun cancelPending(sender: String) {
+        synchronized(pendingBySender) {
+            pendingBySender.remove(sender)?.scheduledFuture?.cancel(false)
+        }
+    }
+
+    private fun processPendingReply(sender: String) {
+        val settings = AppSettings(this)
+        if (!settings.jarvisEnabled) {
+            cancelPending(sender)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now < (pausedUntilBySender[sender] ?: 0L)) {
+            cancelPending(sender)
+            return
+        }
+
+        val pending = synchronized(pendingBySender) { pendingBySender.remove(sender) } ?: return
         if (!inFlightSenders.add(sender)) return
 
-        val assistantName = settings.jarvisName.ifBlank { "Jarvis" }
-        val isFirstGreeting = !greetedSenders.contains(sender)
-        val customNote = settings.jarvisRules
+        try {
+            val combinedIncoming = pending.bufferedMessages
+                .joinToString("\n")
+                .trim()
+                .take(MAX_BUFFERED_CHARS)
+            if (combinedIncoming.isEmpty()) return
 
-        val submitted = runCatching {
-            worker.execute {
-                try {
-                    val replyText = generateJarvisReply(
-                        assistantName = assistantName,
-                        sender = sender,
-                        incomingText = incomingText,
-                        isFirstGreeting = isFirstGreeting,
-                        customRules = customNote
-                    )
-                    if (replyText.isNotBlank()) {
-                        val sent = sendDirectReply(replyAction, remoteInput, replyText)
-                        if (sent) {
-                            lastReplyTimeBySender[sender] = System.currentTimeMillis()
-                            greetedSenders.add(sender)
-                            JarvisLog.add(sender, incomingText, replyText)
-                        }
+            val assistantName = settings.jarvisName.ifBlank { "Jarvis" }
+            val isFirstGreeting = !greetedSenders.contains(sender)
+            val isDelayedTakeover = settings.jarvisDelaySeconds > 0
+            val customNote = settings.jarvisRules
+
+            val replyText = generateJarvisReply(
+                assistantName = assistantName,
+                sender = sender,
+                incomingText = combinedIncoming,
+                isFirstGreeting = isFirstGreeting,
+                isDelayedTakeover = isDelayedTakeover,
+                customRules = customNote
+            )
+            if (replyText.isNotBlank()) {
+                val sent = sendDirectReply(pending.replyAction, pending.remoteInput, replyText)
+                if (sent) {
+                    lastReplyTimeBySender[sender] = System.currentTimeMillis()
+                    greetedSenders.add(sender)
+                    recordConversationTurn(sender, combinedIncoming, replyText)
+                    BusinessKnowledge.detectTopic(combinedIncoming)?.let { topic ->
+                        lastTopicBySender[sender] = topic
                     }
-                } finally {
-                    inFlightSenders.remove(sender)
+                    JarvisLog.add(sender, combinedIncoming.replace('\n', ' '), replyText)
                 }
             }
-        }
-        if (submitted.isFailure) {
+        } finally {
             inFlightSenders.remove(sender)
         }
     }
 
+    /**
+     * Checks MessagingStyle EXTRA_MESSAGES bundle (when present) to see whether
+     * the latest message came from the user themselves (person == null or matches selfDisplayName).
+     */
+    @Suppress("DEPRECATION")
+    private fun isLatestMessageFromSelf(extras: Bundle): Boolean = runCatching {
+        val raw = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return false
+        if (raw.isEmpty()) return false
+        val lastBundle = raw.last() as? Bundle ?: return false
+        val msgSender = lastBundle.getCharSequence("sender")?.toString()?.trim()
+        val selfName = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim()
+        val hasSenderPerson = lastBundle.containsKey("sender_person") && lastBundle.get("sender_person") == null
+        when {
+            hasSenderPerson -> true
+            !selfName.isNullOrEmpty() && !msgSender.isNullOrEmpty() && msgSender.equals(selfName, true) -> true
+            else -> false
+        }
+    }.getOrDefault(false)
+
+    private fun recordConversationTurn(sender: String, userText: String, assistantText: String) {
+        val deque = historyBySender.computeIfAbsent(sender) { ArrayDeque() }
+        synchronized(deque) {
+            deque.addLast(ChatMessage(text = userText, isUser = true))
+            deque.addLast(ChatMessage(text = assistantText, isUser = false))
+            while (deque.size > MAX_TURNS_PER_SENDER) {
+                deque.removeFirst()
+            }
+        }
+    }
+
+    private fun getConversationHistory(sender: String): List<ChatMessage> {
+        val deque = historyBySender[sender] ?: return emptyList()
+        return synchronized(deque) { deque.toList() }
+    }
+
     private fun pruneCachesIfNeeded() {
-        val cutoff = System.currentTimeMillis() - 3_600_000L
+        val now = System.currentTimeMillis()
+        val cutoff = now - 3_600_000L
+        if (pausedUntilBySender.size > MAX_TRACKED_SENDERS) {
+            pausedUntilBySender.entries.removeIf { it.value < now }
+        }
         if (lastReplyTimeBySender.size > MAX_TRACKED_SENDERS) {
             lastReplyTimeBySender.entries.removeIf { it.value < cutoff }
             if (lastReplyTimeBySender.size > MAX_TRACKED_SENDERS) {
@@ -151,6 +355,13 @@ class JarvisAutoReplyService : NotificationListenerService() {
         if (greetedSenders.size > MAX_TRACKED_SENDERS * 2) {
             greetedSenders.clear()
         }
+        if (historyBySender.size > MAX_TRACKED_SENDERS) {
+            historyBySender.clear()
+            lastTopicBySender.clear()
+        }
+        if (keyToSender.size > MAX_TRACKED_SENDERS * 2) {
+            keyToSender.clear()
+        }
     }
 
     private fun generateJarvisReply(
@@ -158,8 +369,10 @@ class JarvisAutoReplyService : NotificationListenerService() {
         sender: String,
         incomingText: String,
         isFirstGreeting: Boolean,
+        isDelayedTakeover: Boolean,
         customRules: String
     ): String {
+        val previousTopic = lastTopicBySender[sender]
         val businessContext = BusinessKnowledge.retrieveContext(
             incomingText,
             maxChunks = 3,
@@ -167,13 +380,25 @@ class JarvisAutoReplyService : NotificationListenerService() {
         )
         val engine = EngineHolder.engine
         if (!engine.isModelLoaded()) {
-            return BusinessKnowledge.quickFallbackReply(incomingText, assistantName, isFirstGreeting)
+            return BusinessKnowledge.quickFallbackReply(
+                query = incomingText,
+                assistantName = assistantName,
+                includeIntro = isFirstGreeting,
+                previousTopic = previousTopic,
+                isDelayedTakeover = isDelayedTakeover
+            )
         }
 
         val systemInstruction = buildString {
             append("You are $assistantName, Sagar Deshmukh's polite personal assistant replying on WhatsApp Business. ")
             if (isFirstGreeting) {
-                append("Start by introducing yourself briefly as $assistantName, Sagar Deshmukh's assistant. ")
+                if (isDelayedTakeover) {
+                    append("Start briefly with: \"Hi! I'm $assistantName, Sagar Deshmukh's assistant — Sagar is away right now, so I'm helping in the meantime.\" ")
+                } else {
+                    append("Start by introducing yourself briefly as $assistantName, Sagar Deshmukh's assistant. ")
+                }
+            } else {
+                append("Continue the conversation naturally without re-introducing yourself. ")
             }
             append("Answer accurately using ONLY the verified business facts below when relevant. Keep replies short (1-3 sentences), friendly, and include the exact website link when helpful.")
             if (customRules.isNotBlank()) {
@@ -186,7 +411,13 @@ class JarvisAutoReplyService : NotificationListenerService() {
                 append(businessContext)
                 append("\n\n")
             }
-            append("WhatsApp message from $sender: $incomingText")
+            append("WhatsApp message from $sender:\n$incomingText")
+        }
+
+        val priorTurns = getConversationHistory(sender)
+        val turns = buildList {
+            addAll(priorTurns)
+            add(ChatMessage(text = promptBody, isUser = true))
         }
 
         val config = GenerationConfig(
@@ -197,7 +428,7 @@ class JarvisAutoReplyService : NotificationListenerService() {
 
         val sb = StringBuilder()
         val res = engine.generateStream(
-            history = listOf(ChatMessage(text = promptBody, isUser = true)),
+            history = turns,
             config = config
         ) { chunk -> sb.append(chunk) }
 
@@ -210,7 +441,13 @@ class JarvisAutoReplyService : NotificationListenerService() {
         return if (res.isSuccess && output.isNotEmpty()) {
             output.take(500)
         } else {
-            BusinessKnowledge.quickFallbackReply(incomingText, assistantName, isFirstGreeting)
+            BusinessKnowledge.quickFallbackReply(
+                query = incomingText,
+                assistantName = assistantName,
+                includeIntro = isFirstGreeting,
+                previousTopic = previousTopic,
+                isDelayedTakeover = isDelayedTakeover
+            )
         }
     }
 
@@ -241,7 +478,14 @@ class JarvisAutoReplyService : NotificationListenerService() {
     }.getOrDefault(false)
 
     override fun onDestroy() {
-        worker.shutdownNow()
+        synchronized(pendingBySender) {
+            pendingBySender.values.forEach { it.scheduledFuture?.cancel(false) }
+            pendingBySender.clear()
+        }
+        scheduler.shutdownNow()
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         super.onDestroy()
     }
 }

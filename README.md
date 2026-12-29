@@ -4,12 +4,18 @@ By **web4cause.com**
 
 A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting **Android 10+ (API 29+)** powered by **`llama.cpp`** — engineered for older and budget phones with **zero lag and zero animation glitches**.
 
-## Features (`v2.6.3`)
+## Features (`v2.6.4`)
 - **19 Verified Offline GGUF Models (`<= 2.5 GB`)** including **Google Gemma 3 (270M, 1B, 4B)** and **Gemma 2 (2B)**, Qwen 2.5, Llama 3.2, SmolLM2, DeepSeek-R1, Granite, and Phi-3.5 — plus **live Hugging Face GGUF search** (no app updates needed).
 - **Zero-jank streaming chat:** In-place ViewHolder updates, Stop button, multi-turn memory, `tok/s` meter, `<think>` formatting, Voice input + TTS, and empty default system prompt.
 - **Docs, Media & Creation:** Offline ML Kit OCR (EXIF-aware) for images, `.docx`/`.xlsx`/`.pdf`/`.txt`/`.md`/`.csv` BM25 RAG & `.docx`/`.xlsx` export, interactive Mind Map Studio (PNG/outline export), PPT Studio (`.pptx` export), and DuckDuckGo/Wikipedia web grounding.
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
-- **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**.
+- **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
+
+## What's New in `v2.6.4`
+- **60s "Human First" Delayed Takeover:** Configurable delay (`0s / 30s / 60s / 120s`, default `60s`) inside **Setup Jarvis**. Cancels automatically if you open the chat, reply yourself, or dismiss the notification within the delay window.
+- **Smart Message Batching:** Combines rapid back-to-back messages from the same sender into one thoughtful reply (with an 8s grace extension when a new message lands right before firing).
+- **Per-Contact Multi-Turn Memory & Topic Continuity:** Remembers the last 8 turns per contact in LLM mode and tracks the active business topic (`pricing`, `registration`, `web4cause`, `jobs`) in fallback mode so follow-ups like *"how much is it?"* stay on topic.
+- **Auto-Pause on Human Takeover:** Detects when you open the chat or reply from the notification shade and pauses Jarvis for that contact for 15 minutes so it never talks over you.
 
 ## Bug Fixes in `v2.6.3`
 - Fixed unclosed `<think>` chain-of-thought leak, ongoing-call triggers, premature greeted/cooldown state, and unbounded caches in `JarvisAutoReplyService`.
