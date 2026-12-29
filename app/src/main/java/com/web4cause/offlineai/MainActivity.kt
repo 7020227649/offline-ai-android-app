@@ -1,7 +1,5 @@
 package com.web4cause.offlineai
 
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,7 +13,6 @@ import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.LayoutInflater
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -54,7 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingImage: ProcessedImage? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var statusPulseAnim: ObjectAnimator? = null
+    private var lastSpeedText: String? = null
 
     companion object {
         private const val MAX_REDIRECTS = 5
@@ -142,8 +139,21 @@ class MainActivity : AppCompatActivity() {
                 ImageAttachmentHelper.clearCache()
                 ChatStorage.clear(filesDir)
                 addSystemNotice(getString(R.string.welcome_message))
+                binding.quickPromptsBar.visibility = View.VISIBLE
             }
         }
+
+        val quickClick = View.OnClickListener { v ->
+            val label = (v as? Button)?.text?.toString().orEmpty()
+            if (label.isNotEmpty() && !isBusy && !isGenerating) {
+                binding.quickPromptsBar.visibility = View.GONE
+                sendMessage(overrideText = label)
+            }
+        }
+        binding.quickPrompt1.setOnClickListener(quickClick)
+        binding.quickPrompt2.setOnClickListener(quickClick)
+        binding.quickPrompt3.setOnClickListener(quickClick)
+        binding.quickPrompt4.setOnClickListener(quickClick)
 
         binding.attachImageButton.setOnClickListener {
             if (!isBusy) pickImageLauncher.launch("image/*")
@@ -232,7 +242,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setStatusDotState(colorHex: Int, pulsing: Boolean) {
-        statusPulseAnim?.cancel()
         val dot = binding.statusDot
         dot.alpha = 1f
         (dot.background as? GradientDrawable)?.setColor(colorHex)
@@ -455,7 +464,8 @@ class MainActivity : AppCompatActivity() {
     private fun restoreReadyStatus() {
         val modelName = engine.currentModelName()
         if (modelName != null) {
-            binding.statusText.text = getString(R.string.status_ready, modelName)
+            val base = getString(R.string.status_ready, modelName)
+            binding.statusText.text = if (lastSpeedText != null) "$base • $lastSpeedText" else base
             setStatusDotState(android.graphics.Color.parseColor("#10B981"), pulsing = false)
         } else {
             binding.statusText.text = getString(R.string.status_no_model)
@@ -666,8 +676,10 @@ class MainActivity : AppCompatActivity() {
         val saved = ChatStorage.load(filesDir)
         if (saved.isEmpty()) {
             addSystemNotice(getString(R.string.welcome_message))
+            binding.quickPromptsBar.visibility = View.VISIBLE
             return
         }
+        binding.quickPromptsBar.visibility = View.GONE
         // Keep full saved history so persisting later never truncates older messages.
         conversationHistory.addAll(saved)
         for (msg in saved) {
@@ -793,6 +805,7 @@ class MainActivity : AppCompatActivity() {
                 clearPendingImage(deleteFile = false)
             }
         }
+        binding.quickPromptsBar.visibility = View.GONE
 
         val displayUserText = rawText.ifEmpty { "Describe/read this image." }
         val userMsg = ChatMessage(
@@ -876,20 +889,22 @@ class MainActivity : AppCompatActivity() {
 
             val lastUiPostMs = java.util.concurrent.atomic.AtomicLong(0L)
             val pendingUiUpdate = java.util.concurrent.atomic.AtomicBoolean(false)
+            val chunkCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val genStartMs = android.os.SystemClock.uptimeMillis()
 
             val result = withContext(Dispatchers.IO) {
                 engine.generateStream(promptTurns, genConfig) { chunk ->
                     buffer.append(chunk)
+                    chunkCount.incrementAndGet()
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 100L)) {
+                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 65L)) {
                         if (pendingUiUpdate.compareAndSet(false, true)) {
                             lastUiPostMs.set(now)
-                            val snapshotText = buffer.toString()
+                            val snapshotText = formatThinkBlocks(buffer.toString())
                             runOnUiThread {
                                 pendingUiUpdate.set(false)
                                 if (!isFinishing && !isDestroyed) {
-                                    adapter.updateMessageText(assistantIdx, snapshotText)
-                                    binding.chatRecyclerView.scrollToPosition(assistantIdx)
+                                    updateStreamingBubbleInPlace(assistantIdx, snapshotText)
                                 }
                             }
                         }
@@ -897,7 +912,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val rawReply = buffer.toString().trim()
+            val elapsedSec = ((android.os.SystemClock.uptimeMillis() - genStartMs) / 1000.0).coerceAtLeast(0.1)
+            val totalChunks = chunkCount.get()
+            if (totalChunks > 0) {
+                lastSpeedText = String.format(Locale.US, "%.1f tok/s", totalChunks / elapsedSec)
+            }
+
+            val rawReply = formatThinkBlocks(buffer.toString()).trim()
             val sourcesFooter = if (searchResults.isNotEmpty() && !stopRequested && rawReply.isNotEmpty()) {
                 WebSearchClient.formatSourcesFooter(searchResults)
             } else {
@@ -1255,17 +1276,51 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shareExportedFile(file: File, mimeType: String, chooserTitle: String) {
-        val uri = androidx.core.content.FileProvider.getUriForFile(
-            this,
-            "${packageName}.fileprovider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, chooserTitle))
+        }.onFailure { err ->
+            Toast.makeText(this, "Could not open share sheet: ${err.message}", Toast.LENGTH_SHORT).show()
         }
-        startActivity(Intent.createChooser(intent, chooserTitle))
+    }
+
+    /** Formats DeepSeek-R1 <think>...</think> blocks cleanly so answers stay readable. */
+    private fun formatThinkBlocks(raw: String): String {
+        if (!raw.contains("<think>")) return raw
+        val formatted = raw
+            .replace("<think>", "Thinking:\n")
+            .replace("</think>", "\n\nAnswer:\n")
+        return formatted.trim()
+    }
+
+    /**
+     * Updates the visible bubble's TextView directly without forcing a full
+     * RecyclerView rebind/layout pass — zero flicker and zero scroll fighting.
+     */
+    private fun updateStreamingBubbleInPlace(index: Int, text: String) {
+        if (index !in messages.indices) return
+        val shouldFollow = !binding.chatRecyclerView.canScrollVertically(1)
+        messages[index] = messages[index].copy(text = text)
+        val holder = binding.chatRecyclerView.findViewHolderForAdapterPosition(index)
+            as? ChatAdapter.MessageViewHolder
+        if (holder != null) {
+            holder.binding.messageText.text = text
+            holder.binding.messageText.visibility = View.VISIBLE
+        } else {
+            adapter.notifyItemChanged(index, "text")
+        }
+        if (shouldFollow) {
+            binding.chatRecyclerView.scrollToPosition(index)
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -1296,7 +1351,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        statusPulseAnim?.cancel()
         tts?.stop()
         tts?.shutdown()
         if (isFinishing) {

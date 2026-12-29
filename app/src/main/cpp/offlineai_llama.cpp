@@ -1,9 +1,11 @@
 #include <jni.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 #include <android/log.h>
@@ -380,11 +382,17 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
 
     llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (safe_temp <= 0.05f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(g_vocab), 64, 1.12f, 0.0f, 0.0f));
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {
+        const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+        const uint32_t seed = static_cast<uint32_t>(std::random_device{}() ^ static_cast<uint32_t>(now_ns));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_min_p(0.05f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(g_vocab), 64, 1.12f, 0.0f, 0.0f));
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(safe_temp));
-        llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(seed));
     }
 
     std::string pending;
