@@ -21,8 +21,9 @@ object ChatThreadStore {
     private const val ACTIVE_FILE = "active_thread.txt"
     private const val MAX_THREADS = 50
     private const val MAX_MESSAGES_PER_THREAD = 200
+    private val lock = Any()
 
-    fun loadAll(filesDir: File): MutableList<ChatThread> {
+    fun loadAll(filesDir: File): MutableList<ChatThread> = synchronized(lock) {
         val file = File(filesDir, STORE_FILE)
         if (!file.exists()) {
             // One-time migration from legacy single chat_history.json
@@ -73,7 +74,7 @@ object ChatThreadStore {
         }.getOrDefault(mutableListOf())
     }
 
-    fun saveOrUpdate(filesDir: File, thread: ChatThread) {
+    fun saveOrUpdate(filesDir: File, thread: ChatThread) = synchronized(lock) {
         thread.updatedAt = System.currentTimeMillis()
         val list = loadAll(filesDir)
         val idx = list.indexOfFirst { it.id == thread.id }
@@ -87,7 +88,7 @@ object ChatThreadStore {
         setActiveThreadId(filesDir, thread.id)
     }
 
-    fun rename(filesDir: File, threadId: String, newTitle: String) {
+    fun rename(filesDir: File, threadId: String, newTitle: String) = synchronized(lock) {
         val cleaned = newTitle.trim().take(60)
         if (cleaned.isEmpty()) return
         val list = loadAll(filesDir)
@@ -97,7 +98,7 @@ object ChatThreadStore {
         saveAll(filesDir, list)
     }
 
-    fun delete(filesDir: File, threadId: String) {
+    fun delete(filesDir: File, threadId: String) = synchronized(lock) {
         val list = loadAll(filesDir)
         list.removeAll { it.id == threadId }
         saveAll(filesDir, list)

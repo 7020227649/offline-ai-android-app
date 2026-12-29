@@ -30,13 +30,16 @@ object JarvisStore {
     private const val MAX_LOG_ITEMS = 30
     private const val MAX_LEADS = 100
     private const val MAX_TOPICS = 200
+    private val lock = Any()
 
-    private fun readRoot(filesDir: File): JSONObject = runCatching {
-        val file = File(filesDir, FILE_NAME)
-        if (!file.exists()) JSONObject() else JSONObject(file.readText(Charsets.UTF_8))
-    }.getOrDefault(JSONObject())
+    private fun readRoot(filesDir: File): JSONObject = synchronized(lock) {
+        runCatching {
+            val file = File(filesDir, FILE_NAME)
+            if (!file.exists()) JSONObject() else JSONObject(file.readText(Charsets.UTF_8))
+        }.getOrDefault(JSONObject())
+    }
 
-    private fun writeRoot(filesDir: File, root: JSONObject) {
+    private fun writeRoot(filesDir: File, root: JSONObject) = synchronized(lock) {
         runCatching {
             val file = File(filesDir, FILE_NAME)
             val temp = File(filesDir, "$FILE_NAME.tmp")
@@ -70,7 +73,7 @@ object JarvisStore {
         return out
     }
 
-    fun saveFaqs(filesDir: File, faqs: List<CustomFaqItem>) {
+    fun saveFaqs(filesDir: File, faqs: List<CustomFaqItem>) = synchronized(lock) {
         val root = readRoot(filesDir)
         val arr = JSONArray()
         for (item in faqs) {
@@ -82,7 +85,7 @@ object JarvisStore {
         writeRoot(filesDir, root)
     }
 
-    fun addFaq(filesDir: File, keywordsCsv: String, answer: String): Boolean {
+    fun addFaq(filesDir: File, keywordsCsv: String, answer: String): Boolean = synchronized(lock) {
         val kws = keywordsCsv.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
         val cleanAnswer = answer.trim()
         if (kws.isEmpty() || cleanAnswer.isEmpty()) return false
@@ -104,7 +107,7 @@ object JarvisStore {
         return out
     }
 
-    fun saveBlocklist(filesDir: File, entries: List<String>) {
+    fun saveBlocklist(filesDir: File, entries: List<String>) = synchronized(lock) {
         val root = readRoot(filesDir)
         val arr = JSONArray()
         entries.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.US) }.forEach {
@@ -155,7 +158,7 @@ object JarvisStore {
         }
     }
 
-    fun saveLog(filesDir: File, entries: List<String>) {
+    fun saveLog(filesDir: File, entries: List<String>) = synchronized(lock) {
         val root = readRoot(filesDir)
         val arr = JSONArray()
         entries.take(MAX_LOG_ITEMS).forEach { arr.put(it) }
@@ -177,7 +180,7 @@ object JarvisStore {
         return out
     }
 
-    fun saveTopic(filesDir: File, sender: String, topic: String) {
+    fun saveTopic(filesDir: File, sender: String, topic: String) = synchronized(lock) {
         val root = readRoot(filesDir)
         val obj = root.optJSONObject("topics") ?: JSONObject()
         if (obj.length() > MAX_TOPICS) {
@@ -191,7 +194,7 @@ object JarvisStore {
 
     // ---------- Lead Tracking & Excel Rows ----------
 
-    fun recordLead(filesDir: File, lead: JarvisLead) {
+    fun recordLead(filesDir: File, lead: JarvisLead) = synchronized(lock) {
         val root = readRoot(filesDir)
         val existing = root.optJSONArray("leads") ?: JSONArray()
         val next = JSONArray()

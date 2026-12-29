@@ -151,8 +151,10 @@ class ChatAdapter(
 
     fun truncateFrom(index: Int) {
         if (index !in messages.indices) return
-        val count = messages.size - index
-        messages.subList(index, messages.size).clear()
+        val removed = messages.subList(index, messages.size)
+        removed.forEach { collapsedThinkingIds.remove(it.id) }
+        val count = removed.size
+        removed.clear()
         notifyItemRangeRemoved(index, count)
     }
 
@@ -164,6 +166,7 @@ class ChatAdapter(
 
     fun replaceAll(newMessages: List<ChatMessage>) {
         messages.clear()
+        collapsedThinkingIds.clear()
         messages.addAll(newMessages)
         notifyDataSetChanged()
     }

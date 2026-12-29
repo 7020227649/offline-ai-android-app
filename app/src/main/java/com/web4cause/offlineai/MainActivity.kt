@@ -27,14 +27,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.web4cause.offlineai.databinding.ActivityMainBinding
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -1152,6 +1148,7 @@ class MainActivity : AppCompatActivity() {
                     engine.release()
                     activeCapabilities = ModelCapabilities()
                     lastSpeedText = null
+                    JarvisForegroundService.refreshNotification(applicationContext)
                     restoreReadyStatus()
                 }
                 if (settings.lastModelFile == file.name) {
@@ -1660,7 +1657,7 @@ class MainActivity : AppCompatActivity() {
                     if (!generationDone.get() && !pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 65L)) {
                         if (pendingUiUpdate.compareAndSet(false, true)) {
                             lastUiPostMs.set(now)
-                            val snapshotText = formatThinkBlocks(buffer.toString())
+                            val snapshotText = AgentToolExecutor.stripToolTags(buffer.toString())
                             runOnUiThread {
                                 pendingUiUpdate.set(false)
                                 if (!generationDone.get() && !isFinishing && !isDestroyed) {
@@ -1687,20 +1684,30 @@ class MainActivity : AppCompatActivity() {
                     binding.statusText.text = "Running tool: ${toolCall.name}…"
                     when (toolCall.name) {
                         "mind_map" -> {
-                            startActivity(Intent(this@MainActivity, MindMapActivity::class.java).apply {
-                                putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
-                            })
-                            adapter.updateMessageText(assistantIdx, "🔧 Opened Mind Map Studio for \"${toolCall.arg.ifBlank { rawText }}\".")
+                            runCatching {
+                                startActivity(Intent(this@MainActivity, MindMapActivity::class.java).apply {
+                                    putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
+                                })
+                            }
+                            val msgText = "🔧 Opened Mind Map Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
+                            adapter.updateMessageText(assistantIdx, msgText)
+                            conversationHistory.add(ChatMessage(text = msgText, isUser = false))
+                            persistChatHistory()
                             stopRequested = false
                             restoreReadyStatus()
                             setGenerating(false)
                             return@launch
                         }
                         "create_ppt" -> {
-                            startActivity(Intent(this@MainActivity, PresentationActivity::class.java).apply {
-                                putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
-                            })
-                            adapter.updateMessageText(assistantIdx, "🔧 Opened PPT Studio for \"${toolCall.arg.ifBlank { rawText }}\".")
+                            runCatching {
+                                startActivity(Intent(this@MainActivity, PresentationActivity::class.java).apply {
+                                    putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
+                                })
+                            }
+                            val msgText = "🔧 Opened PPT Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
+                            adapter.updateMessageText(assistantIdx, msgText)
+                            conversationHistory.add(ChatMessage(text = msgText, isUser = false))
+                            persistChatHistory()
                             stopRequested = false
                             restoreReadyStatus()
                             setGenerating(false)
@@ -1710,8 +1717,12 @@ class MainActivity : AppCompatActivity() {
                             val toolOut = withContext(Dispatchers.IO) {
                                 when (toolCall.name) {
                                     "web_search" -> {
-                                        val hits = WebSearchClient.search(toolCall.arg.ifBlank { rawText })
-                                        WebSearchClient.formatContext(hits)
+                                        if (searchResults.isNotEmpty()) {
+                                            WebSearchClient.formatContext(searchResults, pageExcerpt)
+                                        } else {
+                                            val hits = WebSearchClient.search(toolCall.arg.ifBlank { rawText })
+                                            WebSearchClient.formatContext(hits)
+                                        }
                                     }
                                     "calc" -> SmartRouter.evaluateMath(toolCall.arg)?.toString() ?: "Invalid math expression"
                                     "device_status" -> PicoClawActions.getDeviceStatusSummary(this@MainActivity)
@@ -1749,7 +1760,7 @@ class MainActivity : AppCompatActivity() {
                                         if (!followDone.get() && !followPending.get() && (now - followLastMs.get() >= 65L)) {
                                             if (followPending.compareAndSet(false, true)) {
                                                 followLastMs.set(now)
-                                                val snap = "$toolBadge${formatThinkBlocks(AgentToolExecutor.stripToolTags(buffer.toString()))}"
+                                                val snap = "$toolBadge${AgentToolExecutor.stripToolTags(buffer.toString())}"
                                                 runOnUiThread {
                                                     followPending.set(false)
                                                     if (!followDone.get() && !isFinishing && !isDestroyed) {
@@ -1767,7 +1778,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val rawReply = "$toolBadge${formatThinkBlocks(AgentToolExecutor.stripToolTags(buffer.toString())).trim()}".trim()
+            val rawReply = "$toolBadge${AgentToolExecutor.stripToolTags(buffer.toString()).trim()}".trim()
             val sourcesFooter = if (searchResults.isNotEmpty() && !stopRequested && rawReply.isNotEmpty()) {
                 WebSearchClient.formatSourcesFooter(searchResults)
             } else {
@@ -1963,6 +1974,7 @@ class MainActivity : AppCompatActivity() {
                 settings.lastModelFile = name
                 lastSpeedText = null
                 binding.statusText.text = getString(R.string.status_ready, name)
+                JarvisForegroundService.refreshNotification(applicationContext)
                 val ggufLine = caps.metadata?.formatSummary()?.takeIf { it.isNotBlank() }?.let { "\nGGUF: $it" }.orEmpty()
                 addSystemNotice("Loaded model: $name (ctx=$ctxSize)\n${caps.formatBadges()} • Best for: ${caps.bestForHint()}$ggufLine")
                 // Automatically start the local PicoClaw API bridge on IO thread so non-techy users don't have to configure anything.
@@ -2049,7 +2061,10 @@ class MainActivity : AppCompatActivity() {
                             .setPositiveButton("Send") { _, _ ->
                                 val edited = input.text?.toString()?.trim().orEmpty()
                                 if (edited.isNotEmpty()) {
-                                    adapter.truncateFrom(position)
+                                    val liveIdx = (0 until adapter.itemCount).firstOrNull { adapter.messageAt(it)?.id == message.id }
+                                    if (liveIdx != null) {
+                                        adapter.truncateFrom(liveIdx)
+                                    }
                                     val histIdx = conversationHistory.indexOfFirst { it.id == message.id }
                                     if (histIdx >= 0) {
                                         conversationHistory.subList(histIdx, conversationHistory.size).clear()

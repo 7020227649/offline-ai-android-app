@@ -49,15 +49,14 @@ object ModelDownloader {
         val (conn, isResuming, resolvedTotal) = openResumableConnection(initialUrl, existingBytes)
 
         try {
-            if (conn.responseCode == 416 && existingBytes >= ModelCatalog.MIN_MODEL_BYTES) {
-                // Server reports range already complete — validate & finalize!
-                if (!hasGgufMagic(temp)) {
-                    temp.delete()
-                    error("Downloaded file is not a valid GGUF model.")
+            if (conn.responseCode == 416) {
+                if (existingBytes >= ModelCatalog.MIN_MODEL_BYTES && hasGgufMagic(temp)) {
+                    finalizeAtomic(temp, dest)
+                    cancelNotification(context)
+                    return@runCatching dest
                 }
-                finalizeAtomic(temp, dest)
-                cancelNotification(context)
-                return@runCatching dest
+                temp.delete()
+                error("Partial file was invalid and has been reset. Tap Download to retry.")
             }
 
             val startOffset = if (isResuming) existingBytes else 0L

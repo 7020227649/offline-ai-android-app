@@ -39,6 +39,18 @@ class JarvisForegroundService : Service() {
         fun stop(context: Context) {
             runCatching { context.stopService(Intent(context, JarvisForegroundService::class.java)) }
         }
+
+        fun refreshNotification(context: Context) {
+            if (!running.get()) return
+            runCatching {
+                val intent = Intent(context, JarvisForegroundService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

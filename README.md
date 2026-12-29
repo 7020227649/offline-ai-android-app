@@ -11,6 +11,16 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.11.1` (Bug Audit & Fixes)
+- **Fixed Home-Screen Widget `<ripple>` crash risk:** Replaced `<ripple>` drawables in `widget_offline_ai.xml` with plain `<shape>` drawables (`bg_widget_primary.xml`, `bg_widget_chip.xml`) so Xiaomi HyperOS & Android 10 launchers never fail to inflate the widget.
+- **Fixed thread-safety races in `JarvisStore` & `ChatThreadStore`:** Synchronized all JSON reads/writes so background Jarvis replies and chat persistence never clobber concurrent UI edits.
+- **Fixed live `"💭 Thinking…"` streaming indicator:** Stopped pre-replacing `<think>` before `MarkdownHelper.splitThinking()` so active thinking displays `"💭 Thinking…"` until `</think>` closes.
+- **Fixed `AgentToolExecutor` edge cases:** Persisted `mind_map`/`create_ppt` assistant notices (no orphan user turns), wrapped `startActivity` in `runCatching`, and avoided duplicate `web_search` calls on the same turn.
+- **Fixed Always-On notification staleness:** Added `JarvisForegroundService.refreshNotification()` on model load/delete.
+- **Fixed `ModelDownloader` HTTP `416` edge case:** Cleanly resets truncated/corrupt `.part` files below `MIN_MODEL_BYTES`.
+- **Fixed stale `collapsedThinkingIds` & `Edit & Re-run` position lookup:** Cleared removed IDs on `truncateFrom`/`replaceAll` and resolved the edited message by stable `id`.
+- Cleaned unused imports in `MainActivity.kt` and `GgufMetadataReader.kt`.
+
 ## What's New in `v2.11.0`
 - **Real Local AI Tool-Calling (`AgentToolExecutor.kt`):** Tool-capable models (`Qwen2.5`, `Qwen3`, `Llama-3.2`, `Granite-3`, etc.) can autonomously invoke `web_search`, `calc`, `device_status`, `docs_search`, `flashlight`, `open_app`, `set_alarm`, `set_timer`, `mind_map`, and `create_ppt` (single-hop, safely skipped on casual/creative chat, toggleable via **AI Tools: ON/OFF** in **Settings**).
 - **Capability Filter Pills in Models:** One-tap filters for **`All / ⚡ Fast / 🧠 Think / 💻 Code / 👁 Vision / 📚 RAG`**.
