@@ -265,4 +265,16 @@ class CoreLogicTest {
         assertFalse(tiny.hasNativeThinking)
         assertTrue(ModelCapabilitiesDetector.thinkingInstructionFor(tiny, userWantsThinking = true).contains("<think>"))
     }
+
+    @Test
+    fun agentToolExecutor_parsesAllowedToolsAndRejectsUnknown() {
+        val call = AgentToolExecutor.parseToolCall("""<tool>{"name":"web_search","arg":"Pune weather"}</tool>""")
+        assertEquals(AgentToolCall("web_search", "Pune weather"), call)
+
+        val unknown = AgentToolExecutor.parseToolCall("""<tool>{"name":"delete_everything","arg":"*"}</tool>""")
+        assertEquals(null, unknown)
+
+        val cleaned = AgentToolExecutor.stripToolTags("""Sure! <tool>{"name":"calc","arg":"2+2"}</tool> Done.""")
+        assertEquals("Sure!  Done.", cleaned)
+    }
 }

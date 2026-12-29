@@ -128,6 +128,7 @@ class MainActivity : AppCompatActivity() {
         }
         maybeAuthenticateAppLock()
         handleIncomingIntent(intent)
+        maybeShowOnboarding()
 
         binding.chatsButton.setOnClickListener {
             if (!isBusy) showChatsDialog()
@@ -832,11 +833,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun maybeShowOnboarding() {
+        if (settings.onboardingShown) return
+        if (ModelCatalog.downloadedFiles(filesDir).isNotEmpty()) {
+            settings.onboardingShown = true
+            return
+        }
+        val recommendedId = ModelCatalog.recommendedModelIdForRamGb(totalRamGb())
+        val recSpec = ModelCatalog.builtInModels.firstOrNull { it.id == recommendedId }
+            ?: ModelCatalog.builtInModels.first()
+        val msg = "Welcome to Offline Ai by web4cause.com!\n\n" +
+            "Step 1: Download the best model for your phone:\n" +
+            "• ${recSpec.displayName} (~${ModelCatalog.formatBytes(recSpec.approxSizeBytes)})\n\n" +
+            "Step 2 (Optional): Open PicoClaw Hub to set up Jarvis WhatsApp Business auto-reply."
+
+        AlertDialog.Builder(this)
+            .setTitle("Quick Setup (2 Steps)")
+            .setMessage(msg)
+            .setPositiveButton("Download Best Model") { _, _ ->
+                settings.onboardingShown = true
+                downloadModel(recSpec)
+            }
+            .setNeutralButton("Setup Jarvis") { _, _ ->
+                settings.onboardingShown = true
+                startActivity(Intent(this, PicoClawActivity::class.java))
+            }
+            .setNegativeButton("Later") { _, _ ->
+                settings.onboardingShown = true
+            }
+            .show()
+    }
+
     private fun showModelsDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_models, null)
         val summaryText = dialogView.findViewById<TextView>(R.id.storageSummaryText)
         val searchOnlineBtn = dialogView.findViewById<Button>(R.id.searchOnlineModelsButton)
         val benchmarkBtn = dialogView.findViewById<Button>(R.id.benchmarkModelButton)
+        val filterBar = dialogView.findViewById<LinearLayout>(R.id.modelFilterBar)
         val container = dialogView.findViewById<LinearLayout>(R.id.modelsContainer)
 
         val totalBytes = ModelCatalog.totalStorageBytes(filesDir)
@@ -873,82 +906,144 @@ class MainActivity : AppCompatActivity() {
         val recommendedId = ModelCatalog.recommendedModelIdForRamGb(ramGb)
         val specs = ModelCatalog.allAvailable(filesDir)
 
-        for (spec in specs) {
-            val itemView = LayoutInflater.from(this).inflate(R.layout.item_model, container, false)
-            val nameText = itemView.findViewById<TextView>(R.id.modelNameText)
-            val subtitleText = itemView.findViewById<TextView>(R.id.modelSubtitleText)
-            val metaText = itemView.findViewById<TextView>(R.id.modelMetaText)
-            val primaryBtn = itemView.findViewById<Button>(R.id.modelPrimaryButton)
-            val deleteBtn = itemView.findViewById<Button>(R.id.modelDeleteButton)
-
+        val filters = listOf("All", "⚡ Fast", "🧠 Think", "💻 Code", "👁 Vision", "📚 RAG")
+        var selectedFilter = "All"
+        val capsCache = specs.associate { spec ->
             val file = File(filesDir, spec.fileName)
-            val partFile = ModelDownloader.partialFile(filesDir, spec.fileName)
-            val isDownloaded = file.exists() && file.length() >= ModelCatalog.MIN_MODEL_BYTES
-            val isPartial = !isDownloaded && partFile.exists() && partFile.length() > 0L
-            val isActive = isDownloaded && spec.fileName == activeFile
-            val isBestForPhone = spec.id == recommendedId
-            val meta = if (isDownloaded) GgufMetadataReader.read(file) else null
-            val caps = ModelCapabilitiesDetector.detect(
+            val isDl = file.exists() && file.length() >= ModelCatalog.MIN_MODEL_BYTES
+            val meta = if (isDl) GgufMetadataReader.read(file) else null
+            spec.id to ModelCapabilitiesDetector.detect(
                 nameOrFile = "${spec.displayName} ${spec.fileName}",
-                sizeBytes = if (isDownloaded) file.length() else spec.approxSizeBytes,
+                sizeBytes = if (isDl) file.length() else spec.approxSizeBytes,
                 metadata = meta
             )
-
-            nameText.text = buildString {
-                append(spec.displayName)
-                if (isActive) append("  •  Active")
-                else if (isBestForPhone) append("  ★ Best for phone")
-            }
-            val metaSummary = meta?.formatSummary().orEmpty()
-            subtitleText.text = buildString {
-                append(caps.formatBadges())
-                if (metaSummary.isNotBlank()) append("\nGGUF: $metaSummary")
-                else append("\n${spec.subtitle}")
-            }
-            val savedBench = settings.getModelBenchmark(spec.fileName)
-            val benchSuffix = if (savedBench > 0f) String.format(Locale.US, " • %.1f tok/s", savedBench) else ""
-            metaText.text = when {
-                isDownloaded -> "Downloaded • ${ModelCatalog.formatBytes(file.length())}$benchSuffix"
-                isPartial -> {
-                    val pct = ((partFile.length() * 100L) / spec.approxSizeBytes.coerceAtLeast(1L)).coerceIn(1, 99)
-                    "Paused • ${ModelCatalog.formatBytes(partFile.length())} / ~${ModelCatalog.formatBytes(spec.approxSizeBytes)} ($pct%)"
-                }
-                else -> "Download size • ~${ModelCatalog.formatBytes(spec.approxSizeBytes)}"
-            }
-
-            if (isActive) {
-                primaryBtn.text = getString(R.string.loaded_badge)
-                primaryBtn.isEnabled = false
-            } else if (isDownloaded) {
-                primaryBtn.text = getString(R.string.load_button)
-                primaryBtn.isEnabled = true
-                primaryBtn.setOnClickListener {
-                    dialog.dismiss()
-                    loadLocalFile(file)
-                }
-            } else if (spec.downloadUrl != null) {
-                primaryBtn.text = if (isPartial) "Resume" else getString(R.string.download_button)
-                primaryBtn.isEnabled = true
-                primaryBtn.setOnClickListener {
-                    dialog.dismiss()
-                    downloadModel(spec)
-                }
-            } else {
-                primaryBtn.visibility = View.GONE
-            }
-
-            if (isDownloaded) {
-                deleteBtn.visibility = View.VISIBLE
-                deleteBtn.setOnClickListener {
-                    dialog.dismiss()
-                    confirmDeleteModel(spec, file, isActive)
-                }
-            } else {
-                deleteBtn.visibility = View.GONE
-            }
-
-            container.addView(itemView)
         }
+
+        fun matchesFilter(spec: ModelSpec): Boolean {
+            val caps = capsCache[spec.id] ?: return true
+            return when (selectedFilter) {
+                "⚡ Fast" -> caps.isFastTier
+                "🧠 Think" -> caps.hasNativeThinking
+                "💻 Code" -> caps.isCodingSpecialist
+                "👁 Vision" -> caps.isVisionCapable
+                "📚 RAG" -> caps.isRagStrong
+                else -> true
+            }
+        }
+
+        fun renderModelList() {
+            container.removeAllViews()
+            val filtered = specs.filter { matchesFilter(it) }
+            for (spec in filtered) {
+                val itemView = LayoutInflater.from(this).inflate(R.layout.item_model, container, false)
+                val nameText = itemView.findViewById<TextView>(R.id.modelNameText)
+                val subtitleText = itemView.findViewById<TextView>(R.id.modelSubtitleText)
+                val metaText = itemView.findViewById<TextView>(R.id.modelMetaText)
+                val primaryBtn = itemView.findViewById<Button>(R.id.modelPrimaryButton)
+                val deleteBtn = itemView.findViewById<Button>(R.id.modelDeleteButton)
+
+                val file = File(filesDir, spec.fileName)
+                val partFile = ModelDownloader.partialFile(filesDir, spec.fileName)
+                val isDownloaded = file.exists() && file.length() >= ModelCatalog.MIN_MODEL_BYTES
+                val isPartial = !isDownloaded && partFile.exists() && partFile.length() > 0L
+                val isActive = isDownloaded && spec.fileName == activeFile
+                val isBestForPhone = spec.id == recommendedId
+                val caps = capsCache[spec.id] ?: ModelCapabilities()
+                val meta = caps.metadata
+
+                nameText.text = buildString {
+                    append(spec.displayName)
+                    if (isActive) append("  •  Active")
+                    else if (isBestForPhone) append("  ★ Best for phone")
+                }
+                val metaSummary = meta?.formatSummary().orEmpty()
+                subtitleText.text = buildString {
+                    append(caps.formatBadges())
+                    if (metaSummary.isNotBlank()) append("\nGGUF: $metaSummary")
+                    else append("\n${spec.subtitle}")
+                }
+                val savedBench = settings.getModelBenchmark(spec.fileName)
+                val benchSuffix = if (savedBench > 0f) String.format(Locale.US, " • %.1f tok/s", savedBench) else ""
+                metaText.text = when {
+                    isDownloaded -> "Downloaded • ${ModelCatalog.formatBytes(file.length())}$benchSuffix"
+                    isPartial -> {
+                        val pct = ((partFile.length() * 100L) / spec.approxSizeBytes.coerceAtLeast(1L)).coerceIn(1, 99)
+                        "Paused • ${ModelCatalog.formatBytes(partFile.length())} / ~${ModelCatalog.formatBytes(spec.approxSizeBytes)} ($pct%)"
+                    }
+                    else -> "Download size • ~${ModelCatalog.formatBytes(spec.approxSizeBytes)}"
+                }
+
+                if (isActive) {
+                    primaryBtn.text = getString(R.string.loaded_badge)
+                    primaryBtn.isEnabled = false
+                } else if (isDownloaded) {
+                    primaryBtn.text = getString(R.string.load_button)
+                    primaryBtn.isEnabled = true
+                    primaryBtn.setOnClickListener {
+                        dialog.dismiss()
+                        loadLocalFile(file)
+                    }
+                } else if (spec.downloadUrl != null) {
+                    primaryBtn.text = if (isPartial) "Resume" else getString(R.string.download_button)
+                    primaryBtn.isEnabled = true
+                    primaryBtn.setOnClickListener {
+                        dialog.dismiss()
+                        downloadModel(spec)
+                    }
+                } else {
+                    primaryBtn.visibility = View.GONE
+                }
+
+                if (isDownloaded) {
+                    deleteBtn.visibility = View.VISIBLE
+                    deleteBtn.setOnClickListener {
+                        dialog.dismiss()
+                        confirmDeleteModel(spec, file, isActive)
+                    }
+                } else {
+                    deleteBtn.visibility = View.GONE
+                }
+
+                container.addView(itemView)
+            }
+        }
+
+        val dpPx = (6 * resources.displayMetrics.density).toInt()
+        val padH = (12 * resources.displayMetrics.density).toInt()
+        val filterButtons = mutableListOf<Pair<String, Button>>()
+        fun updateFilterStyles() {
+            for ((label, btn) in filterButtons) {
+                btn.setBackgroundResource(
+                    if (label == selectedFilter) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+                )
+            }
+        }
+        for (label in filters) {
+            val btn = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 11.5f
+                setTextColor(getColor(R.color.text_primary))
+                setPadding(padH, dpPx, padH, dpPx)
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dpPx }
+                setOnClickListener {
+                    selectedFilter = label
+                    updateFilterStyles()
+                    renderModelList()
+                }
+            }
+            filterButtons.add(label to btn)
+            filterBar.addView(btn)
+        }
+        updateFilterStyles()
+        renderModelList()
 
         dialog.show()
     }
@@ -1127,6 +1222,15 @@ class MainActivity : AppCompatActivity() {
         val voiceLangBtn = view.findViewById<Button>(R.id.voiceLangButton)
         val checkUpdatesBtn = view.findViewById<Button>(R.id.checkUpdatesButton)
         val appLockBtn = view.findViewById<Button>(R.id.appLockButton)
+        val agentToolsBtn = view.findViewById<Button>(R.id.agentToolsButton)
+
+        var selectedAgentTools = settings.agentToolsEnabled
+        fun toolsLabel(on: Boolean) = if (on) "AI Tools: ON" else "AI Tools: OFF"
+        agentToolsBtn.text = toolsLabel(selectedAgentTools)
+        agentToolsBtn.setOnClickListener {
+            selectedAgentTools = !selectedAgentTools
+            agentToolsBtn.text = toolsLabel(selectedAgentTools)
+        }
 
         var selectedAppLock = settings.appLockEnabled
         fun appLockLabel(on: Boolean) = if (on) "App Lock: ON (Fingerprint / PIN)" else "App Lock: OFF"
@@ -1223,6 +1327,7 @@ class MainActivity : AppCompatActivity() {
                 settings.threadCount = selectedThreads
                 settings.voiceLanguageTag = langOptions[selectedLangIdx].first
                 settings.appLockEnabled = selectedAppLock
+                settings.agentToolsEnabled = selectedAgentTools
                 if (selectedAppLock) sessionUnlocked = true
                 applyTtsLanguage()
                 addSystemNotice(
@@ -1448,11 +1553,16 @@ class MainActivity : AppCompatActivity() {
         val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
         val baseConfig = settings.loadGenerationConfig()
         val memoryBlock = UserMemoryStore.formatForSystemPrompt(filesDir)
+        val allowTools = settings.agentToolsEnabled &&
+            activeCapabilities.supportsTools &&
+            attached == null &&
+            !SmartRouter.shouldSkipWebSearch(rawText)
+        val toolInstruction = if (allowTools) AgentToolExecutor.toolSystemPrompt() else ""
         val thinkInstruction = ModelCapabilitiesDetector.thinkingInstructionFor(
             caps = activeCapabilities,
             userWantsThinking = settings.thinkModeEnabled
         )
-        val combinedSystemPrompt = listOf(baseConfig.systemPrompt, memoryBlock.trim(), thinkInstruction)
+        val combinedSystemPrompt = listOf(baseConfig.systemPrompt, memoryBlock.trim(), toolInstruction, thinkInstruction)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
         val genConfig = baseConfig.copy(
@@ -1570,7 +1680,94 @@ class MainActivity : AppCompatActivity() {
                 lastSpeedText = String.format(Locale.US, "%.1f tok/s", totalChunks / elapsedSec)
             }
 
-            val rawReply = formatThinkBlocks(buffer.toString()).trim()
+            var toolBadge = ""
+            if (result.isSuccess && allowTools && !stopRequested) {
+                val toolCall = AgentToolExecutor.parseToolCall(buffer.toString())
+                if (toolCall != null) {
+                    binding.statusText.text = "Running tool: ${toolCall.name}…"
+                    when (toolCall.name) {
+                        "mind_map" -> {
+                            startActivity(Intent(this@MainActivity, MindMapActivity::class.java).apply {
+                                putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
+                            })
+                            adapter.updateMessageText(assistantIdx, "🔧 Opened Mind Map Studio for \"${toolCall.arg.ifBlank { rawText }}\".")
+                            stopRequested = false
+                            restoreReadyStatus()
+                            setGenerating(false)
+                            return@launch
+                        }
+                        "create_ppt" -> {
+                            startActivity(Intent(this@MainActivity, PresentationActivity::class.java).apply {
+                                putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
+                            })
+                            adapter.updateMessageText(assistantIdx, "🔧 Opened PPT Studio for \"${toolCall.arg.ifBlank { rawText }}\".")
+                            stopRequested = false
+                            restoreReadyStatus()
+                            setGenerating(false)
+                            return@launch
+                        }
+                        else -> {
+                            val toolOut = withContext(Dispatchers.IO) {
+                                when (toolCall.name) {
+                                    "web_search" -> {
+                                        val hits = WebSearchClient.search(toolCall.arg.ifBlank { rawText })
+                                        WebSearchClient.formatContext(hits)
+                                    }
+                                    "calc" -> SmartRouter.evaluateMath(toolCall.arg)?.toString() ?: "Invalid math expression"
+                                    "device_status" -> PicoClawActions.getDeviceStatusSummary(this@MainActivity)
+                                    "docs_search" -> LocalRagEngine.retrieveContext(filesDir, toolCall.arg.ifBlank { rawText }, topK = 3)
+                                    "flashlight" -> PicoClawActions.executeCommand(this@MainActivity, "flashlight ${toolCall.arg}")
+                                    "open_app" -> PicoClawActions.executeCommand(this@MainActivity, "open ${toolCall.arg}")
+                                    "set_alarm" -> PicoClawActions.executeCommand(this@MainActivity, "alarm ${toolCall.arg}")
+                                    "set_timer" -> PicoClawActions.executeCommand(this@MainActivity, "timer ${toolCall.arg}")
+                                    else -> ""
+                                }
+                            }
+                            if (toolOut.isNotBlank() && !isFinishing && !isDestroyed) {
+                                toolBadge = "🔧 Used ${toolCall.name}\n\n"
+                                buffer.setLength(0)
+                                val followPrompt = promptTurns.toMutableList().apply {
+                                    add(
+                                        ChatMessage(
+                                            text = "Tool result from ${toolCall.name}:\n$toolOut\n\nAnswer the user concisely using this result.",
+                                            isUser = true
+                                        )
+                                    )
+                                }
+                                val followConfig = genConfig.copy(
+                                    systemPrompt = listOf(baseConfig.systemPrompt, memoryBlock.trim(), thinkInstruction)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString("\n\n")
+                                )
+                                val followDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                                val followPending = java.util.concurrent.atomic.AtomicBoolean(false)
+                                val followLastMs = java.util.concurrent.atomic.AtomicLong(0L)
+                                withContext(Dispatchers.IO) {
+                                    engine.generateStream(followPrompt, followConfig) { chunk ->
+                                        buffer.append(chunk)
+                                        val now = android.os.SystemClock.uptimeMillis()
+                                        if (!followDone.get() && !followPending.get() && (now - followLastMs.get() >= 65L)) {
+                                            if (followPending.compareAndSet(false, true)) {
+                                                followLastMs.set(now)
+                                                val snap = "$toolBadge${formatThinkBlocks(AgentToolExecutor.stripToolTags(buffer.toString()))}"
+                                                runOnUiThread {
+                                                    followPending.set(false)
+                                                    if (!followDone.get() && !isFinishing && !isDestroyed) {
+                                                        updateStreamingBubbleInPlace(assistantIdx, snap)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                followDone.set(true)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val rawReply = "$toolBadge${formatThinkBlocks(AgentToolExecutor.stripToolTags(buffer.toString())).trim()}".trim()
             val sourcesFooter = if (searchResults.isNotEmpty() && !stopRequested && rawReply.isNotEmpty()) {
                 WebSearchClient.formatSourcesFooter(searchResults)
             } else {

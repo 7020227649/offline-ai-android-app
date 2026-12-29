@@ -11,6 +11,12 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.11.0`
+- **Real Local AI Tool-Calling (`AgentToolExecutor.kt`):** Tool-capable models (`Qwen2.5`, `Qwen3`, `Llama-3.2`, `Granite-3`, etc.) can autonomously invoke `web_search`, `calc`, `device_status`, `docs_search`, `flashlight`, `open_app`, `set_alarm`, `set_timer`, `mind_map`, and `create_ppt` (single-hop, safely skipped on casual/creative chat, toggleable via **AI Tools: ON/OFF** in **Settings**).
+- **Capability Filter Pills in Models:** One-tap filters for **`All / ⚡ Fast / 🧠 Think / 💻 Code / 👁 Vision / 📚 RAG`**.
+- **First-Launch Quick Setup:** 2-step onboarding dialog recommending the **`★ Best for phone`** model plus optional Jarvis setup (never nags again once dismissed).
+- **Production Release Signing Guide:** Added [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for setting up GitHub Secrets securely without committing private keystores.
+
 ## What's New in `v2.10.0`
 - **Smart Binary GGUF Metadata Reader (`GgufMetadataReader.kt`):** Reads architecture, model name, size label, context length, and `tokenizer.chat_template` directly from any `.gguf` v2/v3 header in `< 5 ms` (zero external libraries).
 - **Automatic Model Capability Detection (`ModelCapabilities.kt`):** Detects **Native Thinking** (`DeepSeek-R1`, `Qwen3`, `QwQ`, or `<think>` in `chat_template`), **Coding**, **Vision-family (`mmproj` / Gemma-3-4B / VL / SmolVLM)**, **Tools**, **RAG**, and **Fast Tier** for both built-in models AND any future Hugging Face model!
