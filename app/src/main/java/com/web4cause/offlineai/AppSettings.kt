@@ -20,6 +20,7 @@ class AppSettings(context: Context) {
         private const val KEY_LAST_MODEL = "last_model_file"
         private const val KEY_WEB_SEARCH = "web_search_enabled"
         private const val KEY_THINK_MODE = "think_mode_enabled"
+        private const val KEY_AUTO_API_SERVER = "auto_api_server_enabled"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
@@ -56,5 +57,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_THINK_MODE, false)
         set(value) {
             prefs.edit().putBoolean(KEY_THINK_MODE, value).apply()
+        }
+
+    var autoApiServerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_API_SERVER, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_API_SERVER, value).apply()
         }
 }

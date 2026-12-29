@@ -254,42 +254,81 @@ class MainActivity : AppCompatActivity() {
 
     private fun showApiBridgeDialog() {
         val running = LocalOpenAiServer.isRunning()
-        val model = engine.currentModelName() ?: "(No model loaded yet)"
+        val autoStart = settings.autoApiServerEnabled
+        val model = engine.currentModelName() ?: "(Load a model first)"
         val statusMsg = buildString {
-            append(if (running) "Status: RUNNING\n" else "Status: STOPPED\n")
-            append("Endpoint: ${LocalOpenAiServer.BASE_URL}\n")
+            append(if (running) "Status: READY (Auto-started)\n" else "Status: STOPPED\n")
+            append("Auto-start when model loads: ${if (autoStart) "ON" else "OFF"}\n")
+            append("Local Address: ${LocalOpenAiServer.BASE_URL}\n")
             append("Active Model: $model\n")
             append("Requests served: ${LocalOpenAiServer.totalRequests()}\n\n")
-            append("PicoClaw config snippet:\n")
-            append(LocalOpenAiServer.picoClawConfigSnippet())
-            append("\n\nKeep Offline Ai open while PicoClaw uses the local API.")
+            append("Tap \"Save for PicoClaw\" to save picoclaw_config.json to your Downloads folder and copy the setup config automatically.")
         }
 
         AlertDialog.Builder(this)
-            .setTitle("PicoClaw Local API Bridge")
+            .setTitle("PicoClaw Auto-Connect")
             .setMessage(statusMsg)
-            .setPositiveButton(if (running) "Stop Server" else "Start Server") { _, _ ->
+            .setPositiveButton("Save for PicoClaw") { _, _ ->
+                savePicoClawConfigToDownloads()
+            }
+            .setNeutralButton(if (running) "Turn OFF" else "Turn ON") { _, _ ->
                 if (running) {
+                    settings.autoApiServerEnabled = false
                     LocalOpenAiServer.stop()
-                    addSystemNotice("Stopped PicoClaw API bridge.")
+                    addSystemNotice("PicoClaw Auto-Connect turned OFF.")
                 } else {
+                    settings.autoApiServerEnabled = true
                     LocalOpenAiServer.start()
                         .onSuccess {
-                            addSystemNotice("Local API bridge running at ${LocalOpenAiServer.BASE_URL}")
+                            addSystemNotice("PicoClaw Auto-Connect ON at ${LocalOpenAiServer.BASE_URL}")
                         }
                         .onFailure { err ->
-                            addSystemNotice("Failed to start API server: ${err.message}")
+                            addSystemNotice("Could not start API bridge: ${err.message}")
                         }
                 }
                 updateApiBridgeUi()
             }
-            .setNeutralButton("Copy Config") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("PicoClaw Config", LocalOpenAiServer.picoClawConfigSnippet()))
-                Toast.makeText(this, "PicoClaw config copied", Toast.LENGTH_SHORT).show()
-            }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun savePicoClawConfigToDownloads() {
+        val json = LocalOpenAiServer.picoClawConfigSnippet()
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("PicoClaw Config", json))
+
+        lifecycleScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "picoclaw_config.json")
+                        put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values
+                    ) ?: error("Downloads unavailable")
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Could not write file")
+                    values.clear()
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    "Downloads/picoclaw_config.json"
+                }.getOrNull()
+            }
+            if (savedPath != null) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Saved $savedPath & copied to clipboard!",
+                    Toast.LENGTH_LONG
+                ).show()
+                addSystemNotice("Saved PicoClaw config to $savedPath and copied to clipboard.")
+            } else {
+                Toast.makeText(this@MainActivity, "Copied PicoClaw config to clipboard!", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun pulseView(view: View) {
@@ -1303,6 +1342,11 @@ class MainActivity : AppCompatActivity() {
                 settings.lastModelFile = name
                 binding.statusText.text = getString(R.string.status_ready, name)
                 addSystemNotice("Loaded model: $name (ctx=$ctxSize)")
+                // Automatically start the local PicoClaw API bridge so non-techy users don't have to configure anything.
+                if (settings.autoApiServerEnabled && !LocalOpenAiServer.isRunning()) {
+                    LocalOpenAiServer.start()
+                    updateApiBridgeUi()
+                }
             }.onFailure { err ->
                 binding.statusText.text = getString(R.string.status_no_model)
                 addSystemNotice("Error loading model: ${err.message}")
