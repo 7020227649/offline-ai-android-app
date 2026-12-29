@@ -1,0 +1,108 @@
+package com.web4cause.offlineai
+
+import java.util.Locale
+
+/**
+ * Verified offline knowledge base for both businesses founded by Sagar Deshmukh (MSW):
+ * 1. https://web4cause.com/ — NGO website, SEO, and donation-tech agency
+ * 2. https://globalsocialworkjobs.com/ — Social sector & NGO/CSR job portal
+ *
+ * Used automatically by Jarvis (WhatsApp Business auto-reply) and Offline Ai chat
+ * so tiny local models give accurate, grounded business answers with zero hallucination.
+ */
+object BusinessKnowledge {
+
+    private data class KnowledgeChunk(
+        val keywords: List<String>,
+        val text: String
+    )
+
+    private val chunks = listOf(
+        KnowledgeChunk(
+            keywords = listOf("sagar", "deshmukh", "founder", "owner", "who are you", "about"),
+            text = "Founder: Sagar Deshmukh (MSW — Master of Social Work). He runs two platforms dedicated to the social sector: " +
+                "Web4Cause (https://web4cause.com/) for NGO websites, SEO & donation systems, and " +
+                "Global Social Work Jobs (https://globalsocialworkjobs.com/) for verified NGO, CSR, MSW & BSW jobs."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("web4cause", "website", "web", "ngo site", "development", "design", "section 8", "trust", "charity", "nonprofit"),
+            text = "Web4Cause (https://web4cause.com/) is a specialized digital agency exclusively for NGOs, nonprofits, charitable trusts, foundations, Section 8 companies, and CSR initiatives. " +
+                "Built by a social worker (MSW), it creates fast, mobile/4G-friendly websites with statutory NGO compliance (12A/80G displays, NITI Aayog Darpan ID, transparency disclosures), donor-trust design, and impact story showcases."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("seo", "google", "rank", "traffic", "visibility", "search", "web4cause"),
+            text = "Web4Cause NGO SEO Services: Specialized Search Engine Optimization helping trusts, charities, and social enterprises rank organically on Google for cause-related keywords and get sustainable donor/grant visibility without heavy ad spend."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("donation", "donate", "payment", "razorpay", "upi", "80g", "10bd", "receipt", "volunteer", "dpdp", "privacy"),
+            text = "Web4Cause Donation & Impact Tools: On-site payment gateway setup (like Razorpay UPI checkout) for local and international donations, automated instant 80G PDF tax receipts, Form 10BD data pipelines, volunteer registration systems, campaign landing pages, and DPDP Act privacy-safe beneficiary/field data handling."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("globalsocialworkjobs", "job", "jobs", "vacancy", "vacancies", "career", "hiring", "work", "salary", "apply", "msw", "bsw", "rsw", "mph", "psychology", "rural"),
+            text = "Global Social Work Jobs (https://globalsocialworkjobs.com/) is a dedicated nonprofit job portal connecting MSW, BSW, RSW, Psychology, Public Health (MPH), Rural Management, and Development Studies candidates with verified NGOs, CSR foundations, charitable hospitals, and development organizations."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("internship", "fresher", "fellowship", "remote", "wfh", "hospital", "clinical", "fieldwork", "volunteer", "global", "india"),
+            text = "Opportunity types on Global Social Work Jobs: Full-time salaried NGO & CSR vacancies, hospital & clinical social work, fresher entry-level jobs, BSW/MSW student fieldwork internships, fellowships, remote (WFH), and international social-sector roles across India & worldwide."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("free", "price", "cost", "fee", "charge", "scam", "fake", "deposit", "post job", "employer", "ngo post", "register", "2027", "march"),
+            text = "Pricing & Safety on Global Social Work Jobs: 100% FREE for job seekers — browsing, applying, and resume vault cost nothing. Strict anti-scam policy: zero placement or security-deposit fees. " +
+                "Special offer for NGOs & employers: Posting unlimited NGO/CSR jobs on Google Search & Google Jobs is completely FREE till 31st March 2027 (normally approved employers get up to 5 active free vacancies). Register at https://globalsocialworkjobs.com/"
+        ),
+        KnowledgeChunk(
+            keywords = listOf("tool", "resume", "ats", "alert", "channel", "whatsapp", "telegram", "verified", "organization", "sevalaya", "sneha", "child help"),
+            text = "Global Social Work Jobs Tools & Alerts: Free resume compression, ATS keyword checker, and salary benchmark estimator. Instant MSW/BSW/NGO job alerts via the official WhatsApp & Telegram channels. " +
+                "Verified hiring employers include Sevalaya, Child Help Foundation, Vipla Foundation, Bright Future India, Civilian Welfare Foundation (CWF), Renukiran Welfare Foundation, SNEHA, and Utkarsh Global Foundation."
+        )
+    )
+
+    fun isBusinessQuery(text: String): Boolean {
+        val lower = text.lowercase(Locale.US)
+        return chunks.any { chunk -> chunk.keywords.any { kw -> lower.contains(kw) } }
+    }
+
+    /** Returns concise grounded facts matching [query] (max [maxChunks] chunks). */
+    fun retrieveContext(query: String, maxChunks: Int = 3): String {
+        val lower = query.lowercase(Locale.US)
+        val scored = chunks.mapNotNull { chunk ->
+            val hits = chunk.keywords.count { kw -> lower.contains(kw) }
+            if (hits > 0) chunk to hits else null
+        }.sortedByDescending { it.second }.take(maxChunks)
+
+        if (scored.isEmpty()) return ""
+        return buildString {
+            append("Verified business facts (use these accurately):\n")
+            for ((chunk, _) in scored) {
+                append("- ${chunk.text}\n")
+            }
+        }.trim()
+    }
+
+    /** Smart offline fallback reply when no local LLM is loaded yet. */
+    fun quickFallbackReply(query: String, assistantName: String, includeIntro: Boolean): String {
+        val lower = query.lowercase(Locale.US)
+        val intro = if (includeIntro) "Hi! I'm $assistantName, Sagar Deshmukh's assistant. " else ""
+        return when {
+            lower.contains("web4cause") || lower.contains("website") || lower.contains("seo") ||
+                lower.contains("80g") || lower.contains("razorpay") || lower.contains("donation") ->
+                "${intro}Web4Cause (https://web4cause.com/) builds fast NGO/nonprofit websites with 12A/80G compliance, Darpan ID displays, NGO SEO, Razorpay UPI donations, and instant 80G receipts. Share your NGO details and Sagar will reply shortly!"
+
+            lower.contains("post job") || lower.contains("employer") || lower.contains("hiring") ->
+                "${intro}NGOs & CSR teams can post unlimited verified jobs FREE till 31st March 2027 (indexed on Google Search & Google Jobs) at https://globalsocialworkjobs.com/"
+
+            lower.contains("job") || lower.contains("vacancy") || lower.contains("internship") ||
+                lower.contains("msw") || lower.contains("bsw") || lower.contains("fresher") ||
+                lower.contains("globalsocialworkjobs") ->
+                "${intro}Browse verified NGO, CSR, MSW, BSW & internship openings 100% FREE (no placement fees) at https://globalsocialworkjobs.com/ — you can also join the free WhatsApp channel for instant alerts!"
+
+            lower.contains("fee") || lower.contains("charge") || lower.contains("scam") || lower.contains("free") ->
+                "${intro}Global Social Work Jobs (https://globalsocialworkjobs.com/) is 100% FREE for job seekers with a strict zero-fee anti-scam policy. For NGO websites/SEO, visit https://web4cause.com/."
+
+            else ->
+                "${intro}I received your message! For NGO websites/SEO: https://web4cause.com/ • For free verified NGO/MSW/BSW jobs: https://globalsocialworkjobs.com/. Sagar will follow up soon."
+        }
+    }
+
+    fun fullSummary(): String = chunks.joinToString("\n\n") { it.text }
+}

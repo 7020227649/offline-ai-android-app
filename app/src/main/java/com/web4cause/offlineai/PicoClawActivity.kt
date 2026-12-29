@@ -209,9 +209,16 @@ class PicoClawActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Setup Jarvis Auto-Reply")
             .setView(box)
-            .setNeutralButton("Clear Log") { _, _ ->
-                JarvisLog.clear()
-                refreshStatus()
+            .setNeutralButton("Business Info") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Built-in Business Knowledge")
+                    .setMessage(BusinessKnowledge.fullSummary())
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton("Clear Log") { _, _ ->
+                        JarvisLog.clear()
+                        refreshStatus()
+                    }
+                    .show()
             }
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->

@@ -110,36 +110,45 @@ class JarvisAutoReplyService : NotificationListenerService() {
         customRules: String
     ): String {
         val introPrefix = if (isFirstGreeting) {
-            "Hi! I'm $assistantName, his assistant. "
+            "Hi! I'm $assistantName, Sagar Deshmukh's assistant. "
         } else {
             ""
         }
 
+        val businessContext = BusinessKnowledge.retrieveContext(incomingText, maxChunks = 3)
         val engine = EngineHolder.engine
         if (!engine.isModelLoaded()) {
-            return "${introPrefix}He is currently busy and will reply to you soon."
+            return BusinessKnowledge.quickFallbackReply(incomingText, assistantName, isFirstGreeting)
         }
 
         val systemInstruction = buildString {
-            append("You are $assistantName, the owner's polite personal assistant replying on WhatsApp Business. ")
+            append("You are $assistantName, Sagar Deshmukh's polite personal assistant replying on WhatsApp Business. ")
             if (isFirstGreeting) {
-                append("Start by introducing yourself briefly as $assistantName, his assistant. ")
+                append("Start by introducing yourself briefly as $assistantName, Sagar Deshmukh's assistant. ")
             }
-            append("Keep your reply short (1-2 sentences), helpful, and friendly.")
+            append("Answer accurately using ONLY the verified business facts below when relevant. Keep replies short (1-3 sentences), friendly, and include the exact website link when helpful.")
             if (customRules.isNotBlank()) {
                 append(" Extra rule: $customRules")
             }
         }
 
+        val promptBody = buildString {
+            if (businessContext.isNotBlank()) {
+                append(businessContext)
+                append("\n\n")
+            }
+            append("WhatsApp message from $sender: $incomingText")
+        }
+
         val config = GenerationConfig(
-            temperature = 0.6f,
-            maxTokens = 96,
+            temperature = 0.45f,
+            maxTokens = 140,
             systemPrompt = systemInstruction
         )
 
         val sb = StringBuilder()
         val res = engine.generateStream(
-            history = listOf(ChatMessage(text = "Message from $sender: $incomingText", isUser = true)),
+            history = listOf(ChatMessage(text = promptBody, isUser = true)),
             config = config
         ) { chunk -> sb.append(chunk) }
 
@@ -148,9 +157,9 @@ class JarvisAutoReplyService : NotificationListenerService() {
             .trim()
 
         return if (res.isSuccess && output.isNotEmpty()) {
-            output.take(400)
+            output.take(500)
         } else {
-            "${introPrefix}I received your message and will let him know shortly."
+            BusinessKnowledge.quickFallbackReply(incomingText, assistantName, isFirstGreeting)
         }
     }
 

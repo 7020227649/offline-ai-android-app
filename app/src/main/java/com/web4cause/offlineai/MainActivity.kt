@@ -1038,8 +1038,10 @@ class MainActivity : AppCompatActivity() {
         val buffer = StringBuilder()
 
         lifecycleScope.launch {
+            val businessContext = BusinessKnowledge.retrieveContext(displayUserText, maxChunks = 3)
             val ragContext = withContext(Dispatchers.IO) {
-                LocalRagEngine.retrieveContext(filesDir, displayUserText, topK = 3)
+                val docCtx = LocalRagEngine.retrieveContext(filesDir, displayUserText, topK = 3)
+                listOf(businessContext, docCtx).filter { it.isNotBlank() }.joinToString("\n\n")
             }
 
             // Optional live web search + deep page reader
