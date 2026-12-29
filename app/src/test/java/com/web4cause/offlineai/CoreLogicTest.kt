@@ -157,4 +157,43 @@ class CoreLogicTest {
         assertEquals("Intro", slides[0].title)
         assertEquals(2, slides[0].bullets.size)
     }
+
+    @Test
+    fun updateChecker_comparesSemanticVersions() {
+        assertTrue(UpdateChecker.compareVersions("v2.8.0", "2.7.0") > 0)
+        assertTrue(UpdateChecker.compareVersions("v2.10.0", "2.9.5") > 0)
+        assertEquals(0, UpdateChecker.compareVersions("v2.8.0", "2.8.0"))
+        assertTrue(UpdateChecker.compareVersions("v2.6.9", "2.8.0") < 0)
+    }
+
+    @Test
+    fun markdownHelper_detectsTablesAndExtractsCodeBlocks() {
+        assertTrue(MarkdownHelper.isTableSeparatorLine("|---|---|"))
+        assertTrue(MarkdownHelper.isTableSeparatorLine("| :---: | ---: |"))
+        assertFalse(MarkdownHelper.isTableSeparatorLine("| Name | Age |"))
+
+        val blocks = MarkdownHelper.extractCodeBlocks("Here:\n```kotlin\nval x = 1\n```\nDone.")
+        assertEquals(1, blocks.size)
+        assertEquals("val x = 1", blocks[0])
+    }
+
+    @Test
+    fun jarvisStore_buildsLeadsSummaryAndExcelRows() {
+        val leads = listOf(
+            JarvisLead("2026-12-29 10:00", "Asha", "web4cause", "Need NGO site", "Visit web4cause.com"),
+            JarvisLead("2026-12-29 10:05", "Asha", "pricing", "Cost?", "Free till 2027")
+        )
+        val summary = JarvisStore.buildLeadsSummary(leads)
+        assertTrue(summary.contains("1 unique contact(s)"))
+        assertTrue(summary.contains("2 message(s)"))
+        val rows = JarvisStore.leadsToExcelRows(leads)
+        assertEquals(3, rows.size) // header + 2 leads
+        assertEquals("Contact", rows[0][1])
+    }
+
+    @Test
+    fun promptTemplates_keepsDefaultBlankAndIncludesPersonas() {
+        assertEquals("", PromptTemplates.all.first().systemPrompt)
+        assertTrue(PromptTemplates.all.size >= 5)
+    }
 }

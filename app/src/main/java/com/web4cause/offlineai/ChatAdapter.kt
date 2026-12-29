@@ -88,11 +88,12 @@ class ChatAdapter(
 
         if (msg.isUser) {
             card.visibility = View.GONE
-            tv.text = msg.text
+            tv.text = if (msg.pinned) "⭐ ${msg.text}" else msg.text
             tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             return
         }
 
+        val pinPrefix = if (msg.pinned) "⭐ " else ""
         val split = MarkdownHelper.splitThinking(msg.text)
         if (split.hasThinking) {
             card.visibility = View.VISIBLE
@@ -107,14 +108,14 @@ class ChatAdapter(
             body.visibility = if (isCollapsed) View.GONE else View.VISIBLE
 
             if (split.answer.isNotEmpty()) {
-                tv.text = MarkdownHelper.renderMarkdown(split.answer)
+                tv.text = MarkdownHelper.renderMarkdown("$pinPrefix${split.answer}")
                 tv.visibility = View.VISIBLE
             } else {
                 tv.visibility = View.GONE
             }
         } else {
             card.visibility = View.GONE
-            tv.text = MarkdownHelper.renderMarkdown(msg.text)
+            tv.text = MarkdownHelper.renderMarkdown("$pinPrefix${msg.text}")
             tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
     }
@@ -145,6 +146,19 @@ class ChatAdapter(
     fun updateMessageText(index: Int, text: String) {
         if (index !in messages.indices) return
         messages[index] = messages[index].copy(text = text)
+        notifyItemChanged(index, PAYLOAD_TEXT)
+    }
+
+    fun truncateFrom(index: Int) {
+        if (index !in messages.indices) return
+        val count = messages.size - index
+        messages.subList(index, messages.size).clear()
+        notifyItemRangeRemoved(index, count)
+    }
+
+    fun updatePinned(index: Int, pinned: Boolean) {
+        if (index !in messages.indices) return
+        messages[index] = messages[index].copy(pinned = pinned)
         notifyItemChanged(index, PAYLOAD_TEXT)
     }
 

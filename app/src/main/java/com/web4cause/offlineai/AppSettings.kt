@@ -24,6 +24,10 @@ class AppSettings(context: Context) {
         private const val KEY_THINK_MODE_V2_MIGRATED = "think_mode_v2_migrated"
         private const val KEY_AUTO_API_SERVER = "auto_api_server_enabled"
         private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
+        private const val KEY_THREAD_COUNT = "cpu_thread_count"
+        private const val KEY_VOICE_LANG = "voice_language_tag"
+        private const val KEY_JARVIS_MEDIA_ACK = "jarvis_media_ack_enabled"
+        private const val KEY_BENCH_PREFIX = "bench_toks_"
         private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
         private const val KEY_JARVIS_NAME = "jarvis_name"
         private const val KEY_JARVIS_TARGET_PKG = "jarvis_target_pkg"
@@ -104,6 +108,33 @@ class AppSettings(context: Context) {
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_SPEAK, value).apply()
         }
+
+    /** 0 = Auto (up to 6 cores); explicit values 2/4/6/8 override thread count. */
+    var threadCount: Int
+        get() = prefs.getInt(KEY_THREAD_COUNT, 0).coerceIn(0, 8)
+        set(value) {
+            prefs.edit().putInt(KEY_THREAD_COUNT, value.coerceIn(0, 8)).apply()
+        }
+
+    /** "" = device default, or BCP-47 tag like "en-IN", "hi-IN", "mr-IN". */
+    var voiceLanguageTag: String
+        get() = prefs.getString(KEY_VOICE_LANG, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_VOICE_LANG, value).apply()
+        }
+
+    var jarvisMediaAckEnabled: Boolean
+        get() = prefs.getBoolean(KEY_JARVIS_MEDIA_ACK, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_JARVIS_MEDIA_ACK, value).apply()
+        }
+
+    fun saveModelBenchmark(fileName: String, tokPerSec: Float) {
+        prefs.edit().putFloat("$KEY_BENCH_PREFIX$fileName", tokPerSec).apply()
+    }
+
+    fun getModelBenchmark(fileName: String): Float =
+        prefs.getFloat("$KEY_BENCH_PREFIX$fileName", 0f)
 
     var jarvisEnabled: Boolean
         get() = prefs.getBoolean(KEY_JARVIS_ENABLED, false)

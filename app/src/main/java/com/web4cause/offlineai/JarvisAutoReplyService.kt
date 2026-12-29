@@ -62,6 +62,10 @@ class JarvisAutoReplyService : NotificationListenerService() {
         private val CLOSED_THINK_REGEX = Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         private val UNCLOSED_THINK_REGEX = Regex("<think>.*$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         private val STOP_TOKEN_REGEX = Regex("""</think>|<end_of_turn>|<\|end_of_turn\|>|<\|im_end\|>|<\|eot_id\|>|<\|endoftext\|>|<\|end\|>|</s>""")
+        private val MEDIA_HINT_REGEX = Regex(
+            """^(?:[📷🎥🎤📄🎵🎭🖼️📎]\s*)?(?:photo|image|video|voice message|audio|document|sticker|gif|contact card|location)(?:\s+\(\d+:\d+\))?$""",
+            RegexOption.IGNORE_CASE
+        )
         private val IGNORED_STATUS_TEXTS = setOf(
             "checking for new messages",
             "incoming voice call",
@@ -295,24 +299,38 @@ class JarvisAutoReplyService : NotificationListenerService() {
             val isDelayedTakeover = settings.jarvisDelaySeconds > 0
             val customNote = settings.jarvisRules
 
-            val replyText = generateJarvisReply(
-                assistantName = assistantName,
-                sender = sender,
-                incomingText = combinedIncoming,
-                isFirstGreeting = isFirstGreeting,
-                isDelayedTakeover = isDelayedTakeover,
-                customRules = customNote
-            )
+            val isMediaOnly = MEDIA_HINT_REGEX.matches(combinedIncoming.trim())
+            val replyText = if (isMediaOnly) {
+                if (!settings.jarvisMediaAckEnabled) return
+                val intro = if (isFirstGreeting) "Hi! I'm $assistantName, Sagar Deshmukh's assistant. " else ""
+                "${intro}Thanks for sharing! Sagar will review this shortly."
+            } else {
+                generateJarvisReply(
+                    assistantName = assistantName,
+                    sender = sender,
+                    incomingText = combinedIncoming,
+                    isFirstGreeting = isFirstGreeting,
+                    isDelayedTakeover = isDelayedTakeover,
+                    customRules = customNote
+                )
+            }
             if (replyText.isNotBlank()) {
                 val sent = sendDirectReply(pending.replyAction, pending.remoteInput, replyText)
                 if (sent) {
                     lastReplyTimeBySender[sender] = System.currentTimeMillis()
                     greetedSenders.add(sender)
                     recordConversationTurn(sender, combinedIncoming, replyText)
-                    BusinessKnowledge.detectTopic(combinedIncoming)?.let { topic ->
-                        lastTopicBySender[sender] = topic
-                        JarvisStore.saveTopic(filesDir, sender, topic)
+                    val detectedTopic = BusinessKnowledge.detectTopic(combinedIncoming)
+                        ?: if (isMediaOnly) "media" else lastTopicBySender[sender] ?: "general"
+                    if (detectedTopic != "media" && detectedTopic != "general") {
+                        lastTopicBySender[sender] = detectedTopic
+                        JarvisStore.saveTopic(filesDir, sender, detectedTopic)
                     }
+                    val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                    JarvisStore.recordLead(
+                        filesDir,
+                        JarvisLead(ts, sender, detectedTopic, combinedIncoming.replace('\n', ' '), replyText)
+                    )
                     JarvisLog.add(sender, combinedIncoming.replace('\n', ' '), replyText)
                 }
             }

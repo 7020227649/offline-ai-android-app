@@ -10,6 +10,14 @@ data class CustomFaqItem(
     val answer: String
 )
 
+data class JarvisLead(
+    val timestamp: String,
+    val sender: String,
+    val topic: String,
+    val incoming: String,
+    val reply: String
+)
+
 /**
  * Persistent local store for Jarvis:
  * - Editable custom business FAQs (no APK rebuild needed)
@@ -20,6 +28,7 @@ data class CustomFaqItem(
 object JarvisStore {
     private const val FILE_NAME = "jarvis_data.json"
     private const val MAX_LOG_ITEMS = 30
+    private const val MAX_LEADS = 100
     private const val MAX_TOPICS = 200
 
     private fun readRoot(filesDir: File): JSONObject = runCatching {
@@ -178,5 +187,113 @@ object JarvisStore {
             root.put("topics", obj)
         }
         writeRoot(filesDir, root)
+    }
+
+    // ---------- Lead Tracking & Excel Rows ----------
+
+    fun recordLead(filesDir: File, lead: JarvisLead) {
+        val root = readRoot(filesDir)
+        val existing = root.optJSONArray("leads") ?: JSONArray()
+        val next = JSONArray()
+        next.put(
+            JSONObject()
+                .put("timestamp", lead.timestamp)
+                .put("sender", lead.sender)
+                .put("topic", lead.topic)
+                .put("incoming", lead.incoming.take(200))
+                .put("reply", lead.reply.take(300))
+        )
+        for (i in 0 until minOf(existing.length(), MAX_LEADS - 1)) {
+            next.put(existing.get(i))
+        }
+        root.put("leads", next)
+        writeRoot(filesDir, root)
+    }
+
+    fun loadLeads(filesDir: File): List<JarvisLead> {
+        val arr = readRoot(filesDir).optJSONArray("leads") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    JarvisLead(
+                        timestamp = o.optString("timestamp"),
+                        sender = o.optString("sender", "Unknown"),
+                        topic = o.optString("topic", "general"),
+                        incoming = o.optString("incoming"),
+                        reply = o.optString("reply")
+                    )
+                )
+            }
+        }
+    }
+
+    fun buildLeadsSummary(leads: List<JarvisLead>): String {
+        if (leads.isEmpty()) return "No WhatsApp Business leads recorded yet."
+        val grouped = leads.groupBy { it.sender }
+        return buildString {
+            append("${grouped.size} unique contact(s) • ${leads.size} message(s)\n\n")
+            for ((sender, items) in grouped) {
+                val latest = items.first()
+                append("• $sender (${items.size} msg, topic: ${latest.topic})\n")
+                append("  Last (${latest.timestamp}): \"${latest.incoming.take(80)}\"\n\n")
+            }
+        }.trim()
+    }
+
+    fun leadsToExcelRows(leads: List<JarvisLead>): List<List<String>> {
+        val rows = mutableListOf(listOf("Time", "Contact", "Topic", "Incoming Message", "Jarvis Reply"))
+        for (lead in leads) {
+            rows.add(listOf(lead.timestamp, lead.sender, lead.topic, lead.incoming, lead.reply))
+        }
+        return rows
+    }
+
+    // ---------- Portable Backup / Restore JSON ----------
+
+    fun exportBackupJson(filesDir: File): String {
+        val faqs = loadFaqs(filesDir)
+        val blocklist = loadBlocklist(filesDir)
+        val faqArr = JSONArray()
+        faqs.forEach { f ->
+            val kwArr = JSONArray()
+            f.keywords.forEach { kwArr.put(it) }
+            faqArr.put(JSONObject().put("keywords", kwArr).put("answer", f.answer))
+        }
+        val blArr = JSONArray()
+        blocklist.forEach { blArr.put(it) }
+        return JSONObject()
+            .put("app", "Offline Ai by web4cause.com")
+            .put("faqs", faqArr)
+            .put("blocklist", blArr)
+            .toString(2)
+    }
+
+    fun importBackupJson(filesDir: File, jsonText: String): Result<Pair<Int, Int>> = runCatching {
+        val obj = JSONObject(jsonText)
+        val faqArr = obj.optJSONArray("faqs") ?: JSONArray()
+        val blArr = obj.optJSONArray("blocklist") ?: JSONArray()
+        val faqs = mutableListOf<CustomFaqItem>()
+        for (i in 0 until faqArr.length()) {
+            val fo = faqArr.optJSONObject(i) ?: continue
+            val kwArr = fo.optJSONArray("keywords") ?: continue
+            val kws = buildList {
+                for (j in 0 until kwArr.length()) {
+                    val kw = kwArr.optString(j).trim()
+                    if (kw.isNotEmpty()) add(kw)
+                }
+            }
+            val ans = fo.optString("answer").trim()
+            if (kws.isNotEmpty() && ans.isNotEmpty()) faqs.add(CustomFaqItem(kws, ans))
+        }
+        val bl = buildList {
+            for (i in 0 until blArr.length()) {
+                val entry = blArr.optString(i).trim()
+                if (entry.isNotEmpty()) add(entry)
+            }
+        }
+        saveFaqs(filesDir, faqs)
+        saveBlocklist(filesDir, bl)
+        faqs.size to bl.size
     }
 }

@@ -325,16 +325,25 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             tts = TextToSpeech(this) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    runCatching { tts?.language = Locale.getDefault() }
+                    applyTtsLanguage()
                     ttsReady = true
                 }
             }
         }
     }
 
+    private fun applyTtsLanguage() {
+        val tag = settings.voiceLanguageTag
+        val locale = if (tag.isNotBlank()) Locale.forLanguageTag(tag) else Locale.getDefault()
+        runCatching { tts?.language = locale }
+    }
+
     private fun launchVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            if (settings.voiceLanguageTag.isNotBlank()) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.voiceLanguageTag)
+            }
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Offline Ai")
         }
         runCatching {
@@ -403,6 +412,9 @@ class MainActivity : AppCompatActivity() {
             .setView(box)
             .setPositiveButton("+ New Chat") { _, _ ->
                 startNewChatThread()
+            }
+            .setNeutralButton("Export / Pinned") { _, _ ->
+                showCurrentThreadExtrasDialog()
             }
             .setNegativeButton("Close", null)
             .create()
@@ -476,6 +488,57 @@ class MainActivity : AppCompatActivity() {
             adapter.replaceAll(thread.messages)
             binding.quickPromptsBar.visibility = View.GONE
             scrollToBottom()
+        }
+    }
+
+    private fun showCurrentThreadExtrasDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(currentThread.title)
+            .setItems(arrayOf("Export Full Chat (.md)", "Export Full Chat (.docx)", "View Pinned Messages")) { _, which ->
+                when (which) {
+                    0 -> exportCurrentThreadAsMarkdown()
+                    1 -> {
+                        val md = ChatThreadStore.exportAsMarkdown(currentThread)
+                        exportMessageAsDocx(currentThread.title, md)
+                    }
+                    2 -> {
+                        val pinned = conversationHistory.filter { it.pinned }
+                        val body = if (pinned.isEmpty()) {
+                            "No pinned messages yet. Long-press any message and tap Pin."
+                        } else {
+                            pinned.joinToString("\n\n---\n\n") {
+                                "${if (it.isUser) "You" else "Offline Ai"}: ${it.text.take(300)}"
+                            }
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Pinned Messages (${pinned.size})")
+                            .setMessage(body)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun exportCurrentThreadAsMarkdown() {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val slug = currentThread.title.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifEmpty { "chat" }
+                    val out = File(dir, "$slug.md")
+                    out.writeText(ChatThreadStore.exportAsMarkdown(currentThread), Charsets.UTF_8)
+                    out
+                }.getOrNull()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (file == null) {
+                Toast.makeText(this@MainActivity, "Failed to export Markdown", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            shareExportedFile(file, "text/markdown", "Share Chat Markdown (.md)")
         }
     }
 
@@ -687,12 +750,21 @@ class MainActivity : AppCompatActivity() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_models, null)
         val summaryText = dialogView.findViewById<TextView>(R.id.storageSummaryText)
         val searchOnlineBtn = dialogView.findViewById<Button>(R.id.searchOnlineModelsButton)
+        val benchmarkBtn = dialogView.findViewById<Button>(R.id.benchmarkModelButton)
         val container = dialogView.findViewById<LinearLayout>(R.id.modelsContainer)
 
         val totalBytes = ModelCatalog.totalStorageBytes(filesDir)
         val freeBytes = filesDir.usableSpace
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val ramSummary = if (am != null) {
+            "  •  RAM: ${ModelCatalog.formatBytes(memInfo.availMem)} / ${ModelCatalog.formatBytes(memInfo.totalMem)}"
+        } else {
+            ""
+        }
         summaryText.text =
-            "Used: ${ModelCatalog.formatBytes(totalBytes)}  •  Free: ${ModelCatalog.formatBytes(freeBytes)}"
+            "Used: ${ModelCatalog.formatBytes(totalBytes)}  •  Free: ${ModelCatalog.formatBytes(freeBytes)}$ramSummary"
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.models_button)
@@ -703,6 +775,11 @@ class MainActivity : AppCompatActivity() {
         searchOnlineBtn.setOnClickListener {
             dialog.dismiss()
             showOnlineModelSearchDialog()
+        }
+
+        benchmarkBtn.setOnClickListener {
+            dialog.dismiss()
+            runActiveModelBenchmark()
         }
 
         val activeFile = engine.currentModelName()
@@ -731,8 +808,10 @@ class MainActivity : AppCompatActivity() {
                 else if (isBestForPhone) append("  ★ Best for phone")
             }
             subtitleText.text = spec.subtitle
+            val savedBench = settings.getModelBenchmark(spec.fileName)
+            val benchSuffix = if (savedBench > 0f) String.format(Locale.US, " • %.1f tok/s", savedBench) else ""
             metaText.text = when {
-                isDownloaded -> "Downloaded • ${ModelCatalog.formatBytes(file.length())}"
+                isDownloaded -> "Downloaded • ${ModelCatalog.formatBytes(file.length())}$benchSuffix"
                 isPartial -> {
                     val pct = ((partFile.length() * 100L) / spec.approxSizeBytes.coerceAtLeast(1L)).coerceIn(1, 99)
                     "Paused • ${ModelCatalog.formatBytes(partFile.length())} / ~${ModelCatalog.formatBytes(spec.approxSizeBytes)} ($pct%)"
@@ -890,6 +969,47 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun runActiveModelBenchmark() {
+        val modelName = engine.currentModelName()
+        if (modelName == null) {
+            Toast.makeText(this, "Load a model first to benchmark it.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isBusy || isGenerating) return
+        setBusy(true)
+        binding.statusText.text = "Benchmarking $modelName…"
+        lifecycleScope.launch {
+            val chunks = java.util.concurrent.atomic.AtomicInteger(0)
+            val start = android.os.SystemClock.uptimeMillis()
+            val res = withContext(Dispatchers.IO) {
+                engine.generateStream(
+                    history = listOf(ChatMessage(text = "Count from 1 to 25 separated by commas.", isUser = true)),
+                    config = GenerationConfig(temperature = 0.0f, maxTokens = 48, systemPrompt = "")
+                ) { chunks.incrementAndGet() }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val secs = ((android.os.SystemClock.uptimeMillis() - start) / 1000.0).coerceAtLeast(0.1)
+            val tokPerSec = (chunks.get() / secs).toFloat()
+            res.onSuccess {
+                settings.saveModelBenchmark(modelName, tokPerSec)
+                lastSpeedText = String.format(Locale.US, "%.1f tok/s", tokPerSec)
+                addSystemNotice(
+                    String.format(
+                        Locale.US,
+                        "Benchmark complete for %s: %.1f tok/s (%d chunks in %.1fs).",
+                        modelName,
+                        tokPerSec,
+                        chunks.get(),
+                        secs
+                    )
+                )
+            }.onFailure { err ->
+                addSystemNotice("Benchmark failed: ${err.message}")
+            }
+            setBusy(false)
+        }
+    }
+
     private fun showSettingsDialog() {
         val current = settings.loadGenerationConfig()
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
@@ -899,6 +1019,43 @@ class MainActivity : AppCompatActivity() {
         val maxTokensLabel = view.findViewById<TextView>(R.id.maxTokensLabel)
         val maxTokensSeekBar = view.findViewById<SeekBar>(R.id.maxTokensSeekBar)
         val systemPromptInput = view.findViewById<EditText>(R.id.systemPromptInput)
+        val templatesBtn = view.findViewById<Button>(R.id.templatesButton)
+        val threadCountBtn = view.findViewById<Button>(R.id.threadCountButton)
+        val voiceLangBtn = view.findViewById<Button>(R.id.voiceLangButton)
+        val checkUpdatesBtn = view.findViewById<Button>(R.id.checkUpdatesButton)
+
+        val threadOptions = intArrayOf(0, 2, 4, 6, 8)
+        var selectedThreads = settings.threadCount
+        fun threadLabel(t: Int) = if (t == 0) "CPU: Auto" else "CPU: $t threads"
+        threadCountBtn.text = threadLabel(selectedThreads)
+        threadCountBtn.setOnClickListener {
+            val nextIdx = (threadOptions.indexOf(selectedThreads) + 1) % threadOptions.size
+            selectedThreads = threadOptions[nextIdx]
+            threadCountBtn.text = threadLabel(selectedThreads)
+        }
+
+        val langOptions = listOf("" to "Voice: Auto", "en-IN" to "Voice: English", "hi-IN" to "Voice: हिन्दी", "mr-IN" to "Voice: मराठी")
+        var selectedLangIdx = langOptions.indexOfFirst { it.first == settings.voiceLanguageTag }.coerceAtLeast(0)
+        voiceLangBtn.text = langOptions[selectedLangIdx].second
+        voiceLangBtn.setOnClickListener {
+            selectedLangIdx = (selectedLangIdx + 1) % langOptions.size
+            voiceLangBtn.text = langOptions[selectedLangIdx].second
+        }
+
+        templatesBtn.setOnClickListener {
+            val titles = PromptTemplates.all.map { "${it.title}\n${it.description}" }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Prompt Templates")
+                .setItems(titles) { _, idx ->
+                    systemPromptInput.setText(PromptTemplates.all[idx].systemPrompt)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        checkUpdatesBtn.setOnClickListener {
+            checkForAppUpdates()
+        }
 
         var selectedTemp = current.temperature
         var selectedMaxTokens = current.maxTokens
@@ -947,16 +1104,47 @@ class MainActivity : AppCompatActivity() {
                         systemPrompt = systemPromptInput.text?.toString().orEmpty()
                     )
                 )
+                settings.threadCount = selectedThreads
+                settings.voiceLanguageTag = langOptions[selectedLangIdx].first
+                applyTtsLanguage()
                 addSystemNotice(
                     String.format(
                         Locale.US,
-                        "Saved settings (temp=%.1f, maxTokens=%d)",
+                        "Saved settings (temp=%.1f, maxTokens=%d, %s, %s)",
                         selectedTemp,
-                        selectedMaxTokens
+                        selectedMaxTokens,
+                        threadLabel(selectedThreads),
+                        langOptions[selectedLangIdx].second
                     )
                 )
             }
             .show()
+    }
+
+    private fun checkForAppUpdates() {
+        val currentVer = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        }.getOrDefault("2.8.0")
+        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) { UpdateChecker.check(currentVer) }
+            if (isFinishing || isDestroyed) return@launch
+            res.onSuccess { info ->
+                val title = if (info.isNewer) "Update available: ${info.latestTag}" else "Up to date ($currentVer)"
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+                    .setMessage(info.notes.ifBlank { "Latest: ${info.latestTag}" })
+                    .setPositiveButton("Open GitHub") { _, _ ->
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)))
+                        }
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }.onFailure { err ->
+                Toast.makeText(this@MainActivity, "Update check failed: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun loadSavedChatHistory() {
@@ -1439,7 +1627,7 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = "Loading ${file.name}…"
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { engine.loadModel(file, maxCtx = ctxSize).getOrThrow() }
+                runCatching { engine.loadModel(file, maxCtx = ctxSize, threadOverride = settings.threadCount).getOrThrow() }
             }
             crashGuardPrefs.edit().remove("pending_load_file").apply()
             if (isFinishing || isDestroyed) return@launch
@@ -1475,8 +1663,10 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
+        val codeBlocks = MarkdownHelper.extractCodeBlocks(message.text)
         val options = mutableListOf(
             "Copy",
+            if (message.pinned) "Unpin" else "Pin",
             "Speak",
             "Share",
             "Export .DOCX (Word / Google Docs)",
@@ -1484,6 +1674,12 @@ class MainActivity : AppCompatActivity() {
             "Open as Mind Map",
             "Create PPT"
         )
+        if (codeBlocks.isNotEmpty()) {
+            options.add("Copy Code Block")
+        }
+        if (message.isUser && !isBusy && !isGenerating) {
+            options.add("Edit & Re-run")
+        }
         if (!retryPrompt.isNullOrBlank() && !isBusy && !isGenerating) {
             options.add("Retry")
         }
@@ -1495,6 +1691,43 @@ class MainActivity : AppCompatActivity() {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Offline Ai", message.text))
                         Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                    }
+                    "Copy Code Block" -> {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Code", codeBlocks.first()))
+                        Toast.makeText(this, "Code block copied!", Toast.LENGTH_SHORT).show()
+                    }
+                    "Pin", "Unpin" -> {
+                        val nextPinned = !message.pinned
+                        adapter.updatePinned(position, nextPinned)
+                        val histIdx = conversationHistory.indexOfFirst { it.id == message.id }
+                        if (histIdx >= 0) {
+                            conversationHistory[histIdx] = conversationHistory[histIdx].copy(pinned = nextPinned)
+                            persistChatHistory()
+                        }
+                    }
+                    "Edit & Re-run" -> {
+                        val input = EditText(this).apply {
+                            setText(message.text)
+                            setSelection(message.text.length)
+                            minLines = 2
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Edit & Re-run Prompt")
+                            .setView(input)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Send") { _, _ ->
+                                val edited = input.text?.toString()?.trim().orEmpty()
+                                if (edited.isNotEmpty()) {
+                                    adapter.truncateFrom(position)
+                                    val histIdx = conversationHistory.indexOfFirst { it.id == message.id }
+                                    if (histIdx >= 0) {
+                                        conversationHistory.subList(histIdx, conversationHistory.size).clear()
+                                    }
+                                    sendMessage(overrideText = edited)
+                                }
+                            }
+                            .show()
                     }
                     "Speak" -> speakText(message.text)
                     "Export .DOCX (Word / Google Docs)" -> exportMessageAsDocx(
@@ -1670,6 +1903,19 @@ class MainActivity : AppCompatActivity() {
     private fun addSystemNotice(text: String) {
         adapter.addMessage(ChatMessage(text = text, isUser = false))
         scrollToBottom()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE) {
+            ImageAttachmentHelper.clearCache()
+        }
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL && !isGenerating && engine.isModelLoaded() && !JarvisForegroundService.isRunning()) {
+            engine.release()
+            lastSpeedText = null
+            restoreReadyStatus()
+            addSystemNotice("Released loaded model to prevent a low-memory crash. Tap Models to reload.")
+        }
     }
 
     override fun onDestroy() {

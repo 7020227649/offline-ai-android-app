@@ -54,7 +54,8 @@ object ChatThreadStore {
                                 text = text,
                                 isUser = m.optBoolean("isUser", false),
                                 imagePath = imagePath,
-                                id = m.optString("id", "").ifBlank { UUID.randomUUID().toString() }
+                                id = m.optString("id", "").ifBlank { UUID.randomUUID().toString() },
+                                pinned = m.optBoolean("pinned", false)
                             )
                         )
                     }
@@ -132,6 +133,19 @@ object ChatThreadStore {
         return if (cleaned.length <= 36) cleaned.ifEmpty { "New Chat" } else cleaned.take(35).trimEnd() + "…"
     }
 
+    /** Formats a full chat thread into portable Markdown for sharing or archiving. */
+    fun exportAsMarkdown(thread: ChatThread): String = buildString {
+        append("# ${thread.title}\n\n")
+        append("_Exported from Offline Ai • web4cause.com_\n\n---\n\n")
+        for (m in thread.messages) {
+            val role = if (m.isUser) "**You:**" else "**Offline Ai:**"
+            val pinTag = if (m.pinned) " ⭐" else ""
+            append("$role$pinTag\n\n")
+            append(m.text.trim())
+            append("\n\n---\n\n")
+        }
+    }.trim()
+
     private fun saveAll(filesDir: File, list: List<ChatThread>) {
         runCatching {
             val file = File(filesDir, STORE_FILE)
@@ -144,6 +158,7 @@ object ChatThreadStore {
                         .put("id", m.id)
                         .put("text", m.text)
                         .put("isUser", m.isUser)
+                        .put("pinned", m.pinned)
                     if (!m.imagePath.isNullOrBlank()) {
                         mo.put("imagePath", m.imagePath)
                     }

@@ -14,18 +14,40 @@
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
-    <androidx.appcompat.widget.AppCompatButton
-        android:id="@+id/searchOnlineModelsButton"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="wrap_content"
         android:layout_marginBottom="12dp"
-        android:background="@drawable/bg_send_button"
-        android:minHeight="0dp"
-        android:text="Search New Models Online (Hugging Face)"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFF"
-        android:textSize="12.5sp"
-        android:textStyle="bold" />
+        android:orientation="horizontal">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/searchOnlineModelsButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1.5"
+            android:background="@drawable/bg_send_button"
+            android:minHeight="0dp"
+            android:text="Search Online (HF)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/benchmarkModelButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_chip"
+            android:minHeight="0dp"
+            android:text="Benchmark"
+            android:textAllCaps="false"
+            android:textColor="#6EE7B7"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <ScrollView
         android:layout_width="match_parent"

@@ -11,6 +11,12 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.8.0`
+- **Performance & Memory Safety:** CPU thread tuner (`Auto / 2 / 4 / 6 / 8`), 1-tap **Benchmark** button (saves `tok/s` per model in **Models**), live RAM indicator, `onTrimMemory()` low-memory protection, and **split per-ABI APKs** (`arm64-v8a` / `armeabi-v7a` nearly half the size + universal APK).
+- **Rich Chat UX:** **Edit & Re-run** user prompts, **Pin / Unpin** messages (`⭐`), **View Pinned**, **Export full chat thread** (`.md` / `.docx`), aligned **Markdown tables**, 1-tap **Copy Code Block**, and optional **Prompt Templates** (default stays blank `""`).
+- **Jarvis Business Power Suite:** **Lead Digest**, **Export Leads to Excel (`.xlsx`)**, **Media / Voice-Note Auto-Ack**, **Backup / Restore FAQs & Blocklist (`.json`)**, and **multi-language Voice & TTS** (`Auto / English / हिन्दी / मराठी`).
+- **In-App Update Checker:** Manual **Check Updates** button inside **Settings** via GitHub Releases API.
+
 ## What's New in `v2.7.0`
 - **Collapsible Thinking Card + Markdown Rendering:** Live reasoning renders in a sleek collapsible `💭 Thinking` card (tap to hide/show), while replies render bold, italic, headings, bullets, inline code, and fenced code blocks.
 - **Multiple Chat Threads:** New **Chats** button with **+ New Chat**, live **Search**, **Switch**, **Rename**, and **Delete** (automatically migrates your previous chat).

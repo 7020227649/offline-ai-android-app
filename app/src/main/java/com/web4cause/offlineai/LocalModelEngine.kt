@@ -35,7 +35,7 @@ class LocalModelEngine {
 
     fun isNativeReady(): Boolean = nativeAvailable
 
-    fun loadModel(modelFile: File, maxCtx: Int = 1536): Result<String> = synchronized(lock) {
+    fun loadModel(modelFile: File, maxCtx: Int = 1536, threadOverride: Int = 0): Result<String> = synchronized(lock) {
         if (!modelFile.exists() || !modelFile.canRead() || modelFile.length() < ModelCatalog.MIN_MODEL_BYTES) {
             return Result.failure(
                 IllegalArgumentException("Model file is missing or incomplete: ${modelFile.name}")
@@ -47,7 +47,12 @@ class LocalModelEngine {
             )
         }
 
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        val maxCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val threads = if (threadOverride > 0) {
+            threadOverride.coerceIn(1, maxCores.coerceAtMost(8))
+        } else {
+            maxCores.coerceIn(1, 6)
+        }
         val safeCtx = maxCtx.coerceIn(512, 2048)
         val ok = nativeLoadModel(modelFile.absolutePath, nThreads = threads, nCtx = safeCtx)
         if (ok) {

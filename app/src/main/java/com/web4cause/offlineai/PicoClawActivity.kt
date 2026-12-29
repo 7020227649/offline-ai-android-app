@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
@@ -12,18 +14,43 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.web4cause.offlineai.databinding.ActivityPicoclawBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class PicoClawActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPicoclawBinding
     private lateinit var settings: AppSettings
+
+    private val importBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                lifecycleScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                                ?: error("Could not read file")
+                            JarvisStore.importBackupJson(filesDir, text).getOrThrow()
+                        }
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    res.onSuccess { (faqCount, blCount) ->
+                        refreshStatus()
+                        Toast.makeText(this@PicoClawActivity, "Restored $faqCount FAQs & $blCount blocked contacts!", Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        Toast.makeText(this@PicoClawActivity, "Import failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -277,6 +304,10 @@ class PicoClawActivity : AppCompatActivity() {
             text = "Always-On Mode (keeps model & API alive in background)"
             isChecked = settings.jarvisAlwaysOnEnabled
         }
+        val mediaAckCb = android.widget.CheckBox(this).apply {
+            text = "Auto-acknowledge photos & voice notes"
+            isChecked = settings.jarvisMediaAckEnabled
+        }
         val scheduleCb = android.widget.CheckBox(this).apply {
             text = "Only reply during scheduled hours"
             isChecked = settings.jarvisScheduleEnabled
@@ -319,16 +350,37 @@ class PicoClawActivity : AppCompatActivity() {
         toolsRow.addView(editFaqBtn)
         toolsRow.addView(blocklistBtn)
 
+        val backupRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val leadsBtn = android.widget.Button(this).apply {
+            text = "Lead Digest / .XLSX"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showLeadsDialog() }
+        }
+        val backupBtn = android.widget.Button(this).apply {
+            text = "Backup / Restore"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showBackupRestoreDialog() }
+        }
+        backupRow.addView(leadsBtn)
+        backupRow.addView(backupBtn)
+
         box.addView(nameInput)
         box.addView(rulesInput)
         box.addView(targetBtn)
         box.addView(ignoreGroupsCb)
+        box.addView(mediaAckCb)
         box.addView(alwaysOnCb)
         box.addView(scheduleCb)
         box.addView(scheduleRow)
         box.addView(delayLabel)
         box.addView(delayBtn)
         box.addView(toolsRow)
+        box.addView(backupRow)
 
         AlertDialog.Builder(this)
             .setTitle("Setup Jarvis Auto-Reply")
@@ -354,6 +406,7 @@ class PicoClawActivity : AppCompatActivity() {
                     JarvisAutoReplyService.PKG_WHATSAPP_NORMAL
                 }
                 settings.jarvisIgnoreGroups = ignoreGroupsCb.isChecked
+                settings.jarvisMediaAckEnabled = mediaAckCb.isChecked
                 settings.jarvisDelaySeconds = selectedDelay
                 settings.jarvisScheduleEnabled = scheduleCb.isChecked
                 settings.jarvisScheduleStartHour = startHourInput.text?.toString()?.toIntOrNull()?.coerceIn(0, 23) ?: 21
@@ -453,6 +506,85 @@ class PicoClawActivity : AppCompatActivity() {
                             refreshStatus()
                         }
                         .show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showLeadsDialog() {
+        val leads = JarvisStore.loadLeads(filesDir)
+        AlertDialog.Builder(this)
+            .setTitle("Jarvis Lead Digest (${leads.size})")
+            .setMessage(JarvisStore.buildLeadsSummary(leads))
+            .setPositiveButton("Export .XLSX") { _, _ ->
+                if (leads.isEmpty()) {
+                    Toast.makeText(this, "No leads to export yet.", Toast.LENGTH_SHORT).show()
+                } else {
+                    exportLeadsXlsx(leads)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun exportLeadsXlsx(leads: List<JarvisLead>) {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val out = File(dir, "jarvis_leads.xlsx")
+                    OfficeFileUtils.writeXlsx("Jarvis Leads", JarvisStore.leadsToExcelRows(leads), out)
+                }.getOrNull()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (file == null) {
+                Toast.makeText(this@PicoClawActivity, "Failed to export Excel file.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            runCatching {
+                val uri = FileProvider.getUriForFile(this@PicoClawActivity, "${packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Share Jarvis Leads (.xlsx)"))
+            }.onFailure { err ->
+                Toast.makeText(this@PicoClawActivity, "Could not open share sheet: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showBackupRestoreDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Backup / Restore Jarvis Data")
+            .setItems(arrayOf("Export FAQs & Blocklist (.json)", "Import Backup (.json)")) { _, which ->
+                if (which == 0) {
+                    lifecycleScope.launch {
+                        val file = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dir = File(cacheDir, "exports").apply { mkdirs() }
+                                val out = File(dir, "jarvis_backup.json")
+                                out.writeText(JarvisStore.exportBackupJson(filesDir), Charsets.UTF_8)
+                                out
+                            }.getOrNull()
+                        }
+                        if (isFinishing || isDestroyed || file == null) return@launch
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(this@PicoClawActivity, "${packageName}.fileprovider", file)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(intent, "Save Jarvis Backup"))
+                        }.onFailure { err ->
+                            Toast.makeText(this@PicoClawActivity, "Share error: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    importBackupLauncher.launch(arrayOf("application/json", "*/*"))
                 }
             }
             .setNegativeButton("Close", null)

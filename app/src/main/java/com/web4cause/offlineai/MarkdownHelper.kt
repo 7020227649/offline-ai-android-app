@@ -90,7 +90,14 @@ object MarkdownHelper {
             .trim()
     }
 
-    /** Renders headings, bullets, bold, italic, inline code, and fenced code blocks. */
+    /** Extracts all fenced code blocks from [raw] so users can copy any block in one tap. */
+    fun extractCodeBlocks(raw: String): List<String> =
+        CODE_BLOCK_REGEX.findAll(raw)
+            .map { it.groupValues[1].trim('\n') }
+            .filter { it.isNotBlank() }
+            .toList()
+
+    /** Renders headings, bullets, Markdown tables, bold, italic, inline code, and fenced code blocks. */
     fun renderMarkdown(input: String): CharSequence {
         if (input.isEmpty()) return ""
         val sb = SpannableStringBuilder()
@@ -120,8 +127,24 @@ object MarkdownHelper {
 
     private fun appendProseMarkdown(sb: SpannableStringBuilder, text: String) {
         val lines = text.split('\n')
-        lines.forEachIndexed { idx, rawLine ->
+        var idx = 0
+        while (idx < lines.size) {
             if (idx > 0) sb.append('\n')
+            val rawLine = lines[idx]
+
+            // Detect Markdown table block: header line with '|' followed by separator line '|---|'
+            if (rawLine.contains('|') && idx + 1 < lines.size && isTableSeparatorLine(lines[idx + 1])) {
+                val tableLines = mutableListOf<String>()
+                var t = idx
+                while (t < lines.size && lines[t].contains('|')) {
+                    if (!isTableSeparatorLine(lines[t])) tableLines.add(lines[t])
+                    t++
+                }
+                appendFormattedTable(sb, tableLines)
+                idx = t
+                continue
+            }
+
             val headingMatch = HEADING_REGEX.find(rawLine.trimStart())
             if (headingMatch != null) {
                 val start = sb.length
@@ -132,7 +155,8 @@ object MarkdownHelper {
                     sb.setSpan(ForegroundColorSpan(HEADING_FG_COLOR), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     sb.setSpan(RelativeSizeSpan(1.08f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                return@forEachIndexed
+                idx++
+                continue
             }
 
             val leading = rawLine.takeWhile { it == ' ' || it == '\t' }
@@ -144,6 +168,42 @@ object MarkdownHelper {
             } else {
                 appendInlineMarkdown(sb, rawLine)
             }
+            idx++
+        }
+    }
+
+    internal fun isTableSeparatorLine(line: String): Boolean {
+        val stripped = line.trim().trim('|')
+        return stripped.contains('-') && stripped.all { it == '-' || it == '|' || it == ':' || it == ' ' }
+    }
+
+    private fun appendFormattedTable(sb: SpannableStringBuilder, rawRows: List<String>) {
+        if (rawRows.isEmpty()) return
+        val parsed = rawRows.map { row ->
+            row.trim().trim('|').split('|').map { it.trim() }
+        }
+        val cols = parsed.maxOfOrNull { it.size } ?: return
+        val widths = IntArray(cols) { c ->
+            parsed.maxOfOrNull { it.getOrNull(c)?.length ?: 0 }?.coerceIn(3, 20) ?: 3
+        }
+        val tableStart = sb.length
+        parsed.forEachIndexed { rIdx, row ->
+            if (rIdx > 0) sb.append('\n')
+            val rowStart = sb.length
+            val line = (0 until cols).joinToString(" │ ") { c ->
+                val cell = row.getOrNull(c).orEmpty()
+                if (cell.length > widths[c]) cell.take(widths[c] - 1) + "…" else cell.padEnd(widths[c])
+            }
+            sb.append(line)
+            if (rIdx == 0) {
+                sb.setSpan(StyleSpan(Typeface.BOLD), rowStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        val tableEnd = sb.length
+        if (tableEnd > tableStart) {
+            sb.setSpan(TypefaceSpan("monospace"), tableStart, tableEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(BackgroundColorSpan(CODE_BG_COLOR), tableStart, tableEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(RelativeSizeSpan(0.84f), tableStart, tableEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
