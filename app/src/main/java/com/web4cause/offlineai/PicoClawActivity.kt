@@ -94,6 +94,38 @@ class PicoClawActivity : AppCompatActivity() {
         binding.btnSavePicoConfig.setOnClickListener {
             savePicoClawConfigToDownloads()
         }
+
+        binding.btnJarvisToggle.setOnClickListener {
+            settings.jarvisEnabled = !settings.jarvisEnabled
+            if (settings.jarvisEnabled && !isNotificationAccessEnabled()) {
+                Toast.makeText(
+                    this,
+                    "Enable Notification Access for Offline Ai so Jarvis can reply!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            refreshStatus()
+        }
+
+        binding.btnJarvisConfig.setOnClickListener {
+            showJarvisSetupDialog()
+        }
+
+        binding.btnNotifAccess.setOnClickListener {
+            runCatching {
+                startActivity(android.content.Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "Open Settings → Notifications → Notification Access", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        binding.btnBatteryUnrestricted.setOnClickListener {
+            runCatching {
+                startActivity(android.content.Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+                PicoClawActions.openSettings(this, Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            }
+        }
     }
 
     override fun onResume() {
@@ -120,6 +152,81 @@ class PicoClawActivity : AppCompatActivity() {
         binding.btnToggleApi.setBackgroundResource(
             if (running) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
         )
+
+        val jarvisOn = settings.jarvisEnabled
+        val notifOk = isNotificationAccessEnabled()
+        val targetLabel = if (settings.jarvisTargetPackage == JarvisAutoReplyService.PKG_WHATSAPP_BUSINESS) {
+            "WhatsApp Business (User 0 only)"
+        } else {
+            "Normal WhatsApp (User 0 only)"
+        }
+        binding.btnJarvisToggle.text = if (jarvisOn) "${settings.jarvisName}: ON" else "${settings.jarvisName}: OFF"
+        binding.btnJarvisToggle.setBackgroundResource(
+            if (jarvisOn) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+        )
+        binding.jarvisStatusText.text = buildString {
+            append("Target: $targetLabel\n")
+            append("Ignores Xiaomi Dual App clones & other WhatsApps.\n")
+            append("Notification Access: ${if (notifOk) "GRANTED ✓" else "NOT GRANTED (tap below)"}\n")
+            append("Groups: ${if (settings.jarvisIgnoreGroups) "Ignored" else "Replying"}")
+        }
+        binding.jarvisLogText.text = JarvisLog.formatAll()
+    }
+
+    private fun isNotificationAccessEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        return enabled.contains(packageName)
+    }
+
+    private fun showJarvisSetupDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Assistant name (e.g. Jarvis)"
+            setText(settings.jarvisName)
+        }
+        val rulesInput = EditText(this).apply {
+            hint = "Optional reply rule (e.g. say I'm in a meeting)"
+            minLines = 2
+            setText(settings.jarvisRules)
+        }
+        val isBusiness = settings.jarvisTargetPackage == JarvisAutoReplyService.PKG_WHATSAPP_BUSINESS
+        val targetBtn = android.widget.CheckBox(this).apply {
+            text = "Only WhatsApp Business (com.whatsapp.w4b, User 0)"
+            isChecked = isBusiness
+        }
+        val ignoreGroupsCb = android.widget.CheckBox(this).apply {
+            text = "Ignore group chats"
+            isChecked = settings.jarvisIgnoreGroups
+        }
+        box.addView(nameInput)
+        box.addView(rulesInput)
+        box.addView(targetBtn)
+        box.addView(ignoreGroupsCb)
+
+        AlertDialog.Builder(this)
+            .setTitle("Setup Jarvis Auto-Reply")
+            .setView(box)
+            .setNeutralButton("Clear Log") { _, _ ->
+                JarvisLog.clear()
+                refreshStatus()
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                settings.jarvisName = nameInput.text?.toString().orEmpty()
+                settings.jarvisRules = rulesInput.text?.toString().orEmpty()
+                settings.jarvisTargetPackage = if (targetBtn.isChecked) {
+                    JarvisAutoReplyService.PKG_WHATSAPP_BUSINESS
+                } else {
+                    JarvisAutoReplyService.PKG_WHATSAPP_NORMAL
+                }
+                settings.jarvisIgnoreGroups = ignoreGroupsCb.isChecked
+                refreshStatus()
+                Toast.makeText(this, "Saved Jarvis settings!", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun promptSingleInput(title: String, hint: String, onSubmit: (String) -> Unit) {

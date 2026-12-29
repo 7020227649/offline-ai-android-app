@@ -21,6 +21,11 @@ class AppSettings(context: Context) {
         private const val KEY_WEB_SEARCH = "web_search_enabled"
         private const val KEY_THINK_MODE = "think_mode_enabled"
         private const val KEY_AUTO_API_SERVER = "auto_api_server_enabled"
+        private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
+        private const val KEY_JARVIS_NAME = "jarvis_name"
+        private const val KEY_JARVIS_TARGET_PKG = "jarvis_target_pkg"
+        private const val KEY_JARVIS_IGNORE_GROUPS = "jarvis_ignore_groups"
+        private const val KEY_JARVIS_RULES = "jarvis_rules"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
@@ -63,5 +68,36 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_API_SERVER, true)
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_API_SERVER, value).apply()
+        }
+
+    var jarvisEnabled: Boolean
+        get() = prefs.getBoolean(KEY_JARVIS_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_JARVIS_ENABLED, value).apply()
+        }
+
+    var jarvisName: String
+        get() = prefs.getString(KEY_JARVIS_NAME, "Jarvis")?.trim().orEmpty().ifEmpty { "Jarvis" }
+        set(value) {
+            prefs.edit().putString(KEY_JARVIS_NAME, value.trim().ifEmpty { "Jarvis" }).apply()
+        }
+
+    var jarvisTargetPackage: String
+        get() = prefs.getString(KEY_JARVIS_TARGET_PKG, JarvisAutoReplyService.PKG_WHATSAPP_BUSINESS)
+            ?: JarvisAutoReplyService.PKG_WHATSAPP_BUSINESS
+        set(value) {
+            prefs.edit().putString(KEY_JARVIS_TARGET_PKG, value).apply()
+        }
+
+    var jarvisIgnoreGroups: Boolean
+        get() = prefs.getBoolean(KEY_JARVIS_IGNORE_GROUPS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_JARVIS_IGNORE_GROUPS, value).apply()
+        }
+
+    var jarvisRules: String
+        get() = prefs.getString(KEY_JARVIS_RULES, "")?.trim().orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_JARVIS_RULES, value.trim()).apply()
         }
 }
