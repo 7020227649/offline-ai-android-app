@@ -34,7 +34,8 @@ object LocalRagEngine {
         "her", "was", "one", "our", "out", "day", "get", "has", "him", "his",
         "how", "man", "new", "now", "old", "see", "two", "way", "who", "did",
         "its", "let", "put", "say", "she", "too", "use", "with", "that", "this",
-        "from", "have", "what", "when", "where", "which", "about", "into", "your"
+        "from", "have", "what", "when", "where", "which", "about", "into", "your",
+        "hi", "hey", "hello", "ok", "okay", "yes", "no", "bye", "thanks", "thank"
     )
 
     private val TOKEN_REGEX = Regex("[a-z0-9]+")

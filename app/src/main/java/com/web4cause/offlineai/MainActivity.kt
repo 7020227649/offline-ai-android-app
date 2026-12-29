@@ -964,7 +964,7 @@ class MainActivity : AppCompatActivity() {
         val baseConfig = settings.loadGenerationConfig()
         val memoryBlock = UserMemoryStore.formatForSystemPrompt(filesDir)
         val thinkInstruction = if (settings.thinkModeEnabled) {
-            "Think step-by-step and double-check facts and math before answering concisely."
+            "First write your brief step-by-step reasoning inside <think>...</think> tags, then write your friendly, natural reply after </think>. Reply directly to the user like a helpful chat assistant."
         } else {
             ""
         }
@@ -972,7 +972,7 @@ class MainActivity : AppCompatActivity() {
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
         val genConfig = baseConfig.copy(
-            maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(384) else baseConfig.maxTokens,
+            maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(448) else baseConfig.maxTokens,
             systemPrompt = combinedSystemPrompt
         )
 
@@ -1019,8 +1019,16 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            // Build grounded prompt for THIS turn without polluting saved chat history
-            val promptTurns = conversationHistory.takeLast(MAX_CONTEXT_TURNS).toMutableList()
+            // Build grounded prompt for THIS turn without polluting saved chat history.
+            // Strip prior "Thinking: ... Answer:" traces when feeding history back to the LLM
+            // so tiny models don't waste context tokens or get confused.
+            val promptTurns = conversationHistory.takeLast(MAX_CONTEXT_TURNS).mapIndexed { idx, msg ->
+                if (!msg.isUser && idx < MAX_CONTEXT_TURNS) {
+                    msg.copy(text = stripDisplayedThinking(msg.text))
+                } else {
+                    msg
+                }
+            }.toMutableList()
             val augmentedLast = buildAugmentedUserPrompt(
                 userText = displayUserText,
                 attached = attached,
@@ -1469,13 +1477,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Formats DeepSeek-R1 <think>...</think> blocks cleanly so answers stay readable. */
+    /** Formats <think>...</think> blocks live so users can watch the AI's reasoning + final answer. */
     private fun formatThinkBlocks(raw: String): String {
-        if (!raw.contains("<think>")) return raw
-        val formatted = raw
-            .replace("<think>", "Thinking:\n")
-            .replace("</think>", "\n\nAnswer:\n")
+        val trimmed = raw.trimStart()
+        if (!trimmed.contains("<think>", ignoreCase = true) && !trimmed.contains("</think>", ignoreCase = true)) {
+            return raw
+        }
+        val formatted = trimmed
+            .replace(Regex("""<think>\s*""", RegexOption.IGNORE_CASE), "💭 Thinking:\n")
+            .replace(Regex("""\s*</think>\s*""", RegexOption.IGNORE_CASE), "\n\nAnswer:\n")
         return formatted.trim()
+    }
+
+    /** Strips displayed thinking block and sources footer when sending prior turns back to the model. */
+    private fun stripDisplayedThinking(text: String): String {
+        val withoutSources = text.substringBefore("\n\nSources:").trim()
+        val answerIdx = withoutSources.indexOf("\n\nAnswer:\n")
+        return if (answerIdx >= 0) {
+            withoutSources.substring(answerIdx + "\n\nAnswer:\n".length).trim()
+        } else {
+            withoutSources
+        }
     }
 
     /**

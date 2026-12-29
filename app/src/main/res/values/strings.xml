@@ -16,7 +16,7 @@
     <string name="voice_button">Mic</string>
     <string name="attached_image_desc">Attached image</string>
     <string name="web_search_on">Web: ON</string>
-    <string name="web_search_off">Web: OFF</string>
+    <string name="web_search_off">Web: Auto</string>
     <string name="think_on">Think: ON</string>
     <string name="think_off">Think: OFF</string>
     <string name="mind_map_button">Mind Map</string>
@@ -51,5 +51,5 @@
     <string name="status_stopping">Stopping…</string>
     <string name="status_ready">Ready • %1$s</string>
     <string name="system_prompt_label">System Prompt</string>
-    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\nTry:\n• Math &amp; date/time (exact instant answers)\n• \"Make a mind map of ...\" or \"Create a ppt on ...\"\n• \"Remember that ...\" (long-term Memory)\n• Docs (local PDF/TXT RAG), + Image (OCR), Web, Think, and Mic!</string>
+    <string name="welcome_message">Welcome to Offline Ai by web4cause.com.\n\n• Think: ON shows the AI\'s live reasoning before its reply.\n• Web: Auto chats naturally and only searches the web for live info (news, weather, prices, \"search ...\").\n• Try: Mind Map, PPT, Docs, + Image (OCR), Mic, and PicoClaw!</string>
 </resources>

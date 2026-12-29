@@ -11,6 +11,11 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.6.5`
+- **Fixed dictionary-like replies on casual chat (`"hi"`, `"hello"`, etc.):** Previously `Web: ON` searched DuckDuckGo/Wikipedia on every message (so saying `"hi"` injected word etymology + `Sources:` into every model!). Now **Web: Auto** is the default (with one-time upgrade migration), and `SmartRouter.shouldSkipWebSearch()` blocks greetings, small talk, 1-word chat, and creative writing even when `Web: ON`.
+- **Visible AI Thinking by default (`Think: ON`):** Streams the model's reasoning live inside a clean `💭 Thinking:` block followed by `Answer:` across all models (with one-time migration and a `448`-token floor). Prior thinking traces & `Sources:` footers are automatically stripped from multi-turn LLM context so conversations stay fast and natural.
+- **Greeting stop-words in `LocalRagEngine`:** Prevents uploaded documents from matching `"hi"`, `"hello"`, `"hey"`, `"ok"`, etc.
+
 ## What's New in `v2.6.4`
 - **60s "Human First" Delayed Takeover:** Configurable delay (`0s / 30s / 60s / 120s`, default `60s`) inside **Setup Jarvis**. Cancels automatically if you open the chat, reply yourself, or dismiss the notification within the delay window.
 - **Smart Message Batching:** Combines rapid back-to-back messages from the same sender into one thoughtful reply (with an 8s grace extension when a new message lands right before firing).

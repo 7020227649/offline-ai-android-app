@@ -19,7 +19,9 @@ class AppSettings(context: Context) {
         private const val KEY_SYSTEM_PROMPT = "system_prompt"
         private const val KEY_LAST_MODEL = "last_model_file"
         private const val KEY_WEB_SEARCH = "web_search_enabled"
+        private const val KEY_WEB_SEARCH_V2_MIGRATED = "web_search_v2_migrated"
         private const val KEY_THINK_MODE = "think_mode_enabled"
+        private const val KEY_THINK_MODE_V2_MIGRATED = "think_mode_v2_migrated"
         private const val KEY_AUTO_API_SERVER = "auto_api_server_enabled"
         private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
         private const val KEY_JARVIS_NAME = "jarvis_name"
@@ -56,14 +58,32 @@ class AppSettings(context: Context) {
             prefs.edit().putString(KEY_LAST_MODEL, value).apply()
         }
 
+    init {
+        // One-time migration for v2.6.5:
+        // - Switch web search to Auto mode (false) so casual chat like "hi" stops pulling Wikipedia definitions.
+        // - Turn Think mode ON by default so users can see the AI's reasoning live before the reply.
+        if (!prefs.getBoolean(KEY_WEB_SEARCH_V2_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_WEB_SEARCH, false)
+                .putBoolean(KEY_WEB_SEARCH_V2_MIGRATED, true)
+                .apply()
+        }
+        if (!prefs.getBoolean(KEY_THINK_MODE_V2_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_THINK_MODE, true)
+                .putBoolean(KEY_THINK_MODE_V2_MIGRATED, true)
+                .apply()
+        }
+    }
+
     var webSearchEnabled: Boolean
-        get() = prefs.getBoolean(KEY_WEB_SEARCH, true)
+        get() = prefs.getBoolean(KEY_WEB_SEARCH, false)
         set(value) {
             prefs.edit().putBoolean(KEY_WEB_SEARCH, value).apply()
         }
 
     var thinkModeEnabled: Boolean
-        get() = prefs.getBoolean(KEY_THINK_MODE, false)
+        get() = prefs.getBoolean(KEY_THINK_MODE, true)
         set(value) {
             prefs.edit().putBoolean(KEY_THINK_MODE, value).apply()
         }

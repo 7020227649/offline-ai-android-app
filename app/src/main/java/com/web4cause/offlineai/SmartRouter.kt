@@ -38,7 +38,15 @@ object SmartRouter {
         RegexOption.IGNORE_CASE
     )
     private val REALTIME_REGEX = Regex(
-        """\b(?:latest|news|weather|price|score|today|currently|who is|right now|live score|live news|live match|live update|release date|stock price|exchange rate|2025|2026|2027)\b""",
+        """\b(?:latest|news|weather|price|score|today|currently|who is|right now|live score|live news|live match|live update|release date|stock price|exchange rate|2025|2026|2027)\b|^(?:search|look up|find online|google)\s+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CASUAL_CHAT_REGEX = Regex(
+        """^(?:hi+|hello+|hey+|helo+|hii+|yo+|sup|hola|namaste|salam|assalam\w*|gm|gn|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you(?:\s+doing)?|what'?s\s+up|who\s+are\s+you|how'?s\s+it\s+going|nice\s+to\s+meet\s+you|thanks?(?:\s+you|\s+a\s+lot)?|thank\s+you|ok(?:ay)?|k|cool|nice|great|awesome|got\s+it|sure|yes|yeah|yep|no|nope|bye+|goodbye|see\s+ya|lol|haha+|hehe+|test|ping|help|menu|let'?s\s+chat)[!.?,\s]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CREATIVE_CHAT_REGEX = Regex(
+        """^(?:please\s+)?(?:tell\s+me\s+(?:a\s+)?(?:joke|story|riddle|fun\s+fact)|write\s+(?:a\s+|an\s+|me\s+)?(?:poem|story|essay|email|letter|message|caption|script|song|joke|note|summary|reply|bio)|draft\s+(?:a\s+|an\s+)?|translate\s+|rewrite\s+|paraphrase\s+|summarize\s+|roleplay\b|pretend\b|act\s+as\b)""",
         RegexOption.IGNORE_CASE
     )
     private val PHONE_CMD_REGEX = Regex(
@@ -49,6 +57,18 @@ object SmartRouter {
         """^(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date|day)|today'?s\s+date|date\s+today|time\s+now)\??$""",
         RegexOption.IGNORE_CASE
     )
+
+    /** Returns true for greetings, small talk, and creative writing that must never trigger web search. */
+    fun shouldSkipWebSearch(rawInput: String): Boolean {
+        val text = rawInput.trim()
+        if (text.isEmpty()) return true
+        if (CASUAL_CHAT_REGEX.matches(text)) return true
+        if (CREATIVE_CHAT_REGEX.containsMatchIn(text)) return true
+        // Very short single-word inputs without real-time intent (e.g. "hi", "ok", "bro") should chat naturally.
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size == 1 && !REALTIME_REGEX.containsMatchIn(text)) return true
+        return false
+    }
 
     fun route(rawInput: String, userWebToggle: Boolean): RouteAction {
         val text = rawInput.trim()
@@ -93,8 +113,12 @@ object SmartRouter {
             }
         }
 
-        // 5. Auto web-search detection for real-time queries
-        val autoWeb = userWebToggle || REALTIME_REGEX.containsMatchIn(text)
+        // 5. Web search ONLY when appropriate — never hijack greetings, small talk, or creative chat
+        val autoWeb = if (shouldSkipWebSearch(text)) {
+            false
+        } else {
+            userWebToggle || REALTIME_REGEX.containsMatchIn(text)
+        }
         return RouteAction.RunLlm(autoWebSearch = autoWeb)
     }
 

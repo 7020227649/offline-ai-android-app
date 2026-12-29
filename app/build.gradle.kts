@@ -11,8 +11,8 @@ android {
         applicationId = "com.web4cause.offlineai"
         minSdk = 29 // Android 10+
         targetSdk = 34
-        versionCode = 26
-        versionName = "2.6.4"
+        versionCode = 27
+        versionName = "2.6.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
