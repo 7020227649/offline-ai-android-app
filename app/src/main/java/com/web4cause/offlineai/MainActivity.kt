@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
         updateWebToggleUi()
         updateThinkToggleUi()
+        updateApiBridgeUi()
         initTextToSpeech()
         loadSavedChatHistory()
         cleanupPartFiles()
@@ -197,6 +198,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.apiBridgeButton.setOnClickListener {
+            showApiBridgeDialog()
+        }
+
         binding.sendButton.setOnClickListener {
             if (isGenerating) {
                 requestStopGeneration()
@@ -235,6 +240,56 @@ class MainActivity : AppCompatActivity() {
             if (enabled) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
         )
         binding.thinkToggleButton.alpha = if (enabled) 1.0f else 0.78f
+    }
+
+    private fun updateApiBridgeUi() {
+        val active = LocalOpenAiServer.isRunning()
+        binding.apiBridgeButton.text = getString(
+            if (active) R.string.api_bridge_on else R.string.api_bridge_off
+        )
+        binding.apiBridgeButton.setBackgroundResource(
+            if (active) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+        )
+    }
+
+    private fun showApiBridgeDialog() {
+        val running = LocalOpenAiServer.isRunning()
+        val model = engine.currentModelName() ?: "(No model loaded yet)"
+        val statusMsg = buildString {
+            append(if (running) "Status: RUNNING\n" else "Status: STOPPED\n")
+            append("Endpoint: ${LocalOpenAiServer.BASE_URL}\n")
+            append("Active Model: $model\n")
+            append("Requests served: ${LocalOpenAiServer.totalRequests()}\n\n")
+            append("PicoClaw config snippet:\n")
+            append(LocalOpenAiServer.picoClawConfigSnippet())
+            append("\n\nKeep Offline Ai open while PicoClaw uses the local API.")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("PicoClaw Local API Bridge")
+            .setMessage(statusMsg)
+            .setPositiveButton(if (running) "Stop Server" else "Start Server") { _, _ ->
+                if (running) {
+                    LocalOpenAiServer.stop()
+                    addSystemNotice("Stopped PicoClaw API bridge.")
+                } else {
+                    LocalOpenAiServer.start()
+                        .onSuccess {
+                            addSystemNotice("Local API bridge running at ${LocalOpenAiServer.BASE_URL}")
+                        }
+                        .onFailure { err ->
+                            addSystemNotice("Failed to start API server: ${err.message}")
+                        }
+                }
+                updateApiBridgeUi()
+            }
+            .setNeutralButton("Copy Config") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("PicoClaw Config", LocalOpenAiServer.picoClawConfigSnippet()))
+                Toast.makeText(this, "PicoClaw config copied", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun pulseView(view: View) {
@@ -1449,6 +1504,7 @@ class MainActivity : AppCompatActivity() {
         tts?.stop()
         tts?.shutdown()
         if (isFinishing) {
+            LocalOpenAiServer.stop()
             engine.release()
         }
         super.onDestroy()

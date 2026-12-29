@@ -31,6 +31,8 @@
     <string name="expand_ai_button">Expand AI</string>
     <string name="fit_map_button">Fit</string>
     <string name="ppt_button">PPT</string>
+    <string name="api_bridge_off">API: OFF</string>
+    <string name="api_bridge_on">API: ON</string>
     <string name="ppt_studio_title">PPT Studio</string>
     <string name="ppt_hint_status">Generate, edit, and export real .pptx slides</string>
     <string name="ppt_topic_hint">Enter topic for presentation…</string>
