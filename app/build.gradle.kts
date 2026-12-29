@@ -11,8 +11,8 @@ android {
         applicationId = "com.web4cause.offlineai"
         minSdk = 29 // Android 10+
         targetSdk = 34
-        versionCode = 30
-        versionName = "2.9.0"
+        versionCode = 31
+        versionName = "2.10.0"
     }
 
     // Build slim per-ABI APKs (~half the download size!) plus a universal fallback.

@@ -205,4 +205,64 @@ class CoreLogicTest {
         assertEquals("applicat", LocalRagEngine.stem("applications").removeSuffix("ion"))
         assertEquals("city", LocalRagEngine.stem("cities"))
     }
+
+    @Test
+    fun ggufMetadataReader_parsesSyntheticGgufV3Header() {
+        val out = ByteArrayOutputStream()
+        fun writeU32(v: Int) {
+            val bb = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(v)
+            out.write(bb.array())
+        }
+        fun writeU64(v: Long) {
+            val bb = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(v)
+            out.write(bb.array())
+        }
+        fun writeStr(s: String) {
+            val b = s.toByteArray(Charsets.UTF_8)
+            writeU64(b.size.toLong())
+            out.write(b)
+        }
+
+        out.write("GGUF".toByteArray(Charsets.US_ASCII))
+        writeU32(3) // version
+        writeU64(0L) // tensor count
+        writeU64(4L) // kv count
+
+        writeStr("general.architecture"); writeU32(8); writeStr("qwen3")
+        writeStr("general.name"); writeU32(8); writeStr("Qwen3-1.7B-Test")
+        writeStr("qwen3.context_length"); writeU32(4); writeU32(32768)
+        writeStr("tokenizer.chat_template"); writeU32(8); writeStr("<think>{% if tools %}{{ tool_call }}{% endif %}")
+
+        val meta = GgufMetadataReader.read(java.io.ByteArrayInputStream(out.toByteArray()))!!
+        assertEquals("qwen3", meta.architecture)
+        assertEquals("Qwen3-1.7B-Test", meta.modelName)
+        assertEquals(32768, meta.contextLength)
+        assertTrue(meta.supportsThinkTag)
+        assertTrue(meta.supportsToolsTemplate)
+        assertTrue(meta.formatSummary().contains("32K ctx"))
+    }
+
+    @Test
+    fun modelCapabilities_detectsThinkingCodingVisionAndFast() {
+        val r1 = ModelCapabilitiesDetector.detect("DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", 1_117_000_000L)
+        assertTrue(r1.hasNativeThinking)
+        assertEquals("", ModelCapabilitiesDetector.thinkingInstructionFor(r1, userWantsThinking = true))
+        assertEquals(512, ModelCapabilitiesDetector.recommendedMaxTokens(256, r1, userWantsThinking = true))
+
+        val coder = ModelCapabilitiesDetector.detect("qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1_117_000_000L)
+        assertTrue(coder.isCodingSpecialist)
+        assertTrue(coder.supportsTools)
+
+        val gemmaVision = ModelCapabilitiesDetector.detect("google_gemma-3-4b-it-Q4_K_M.gguf", 2_489_000_000L)
+        assertTrue(gemmaVision.isVisionCapable)
+        assertTrue(gemmaVision.isRagStrong)
+
+        val hfFutureVision = ModelCapabilitiesDetector.detect("SomeFutureModel-2B.gguf", 1_200_000_000L, repoHasMmproj = true)
+        assertTrue(hfFutureVision.isVisionCapable)
+
+        val tiny = ModelCapabilitiesDetector.detect("SmolLM2-135M-Instruct-Q4_K_M.gguf", 105_000_000L)
+        assertTrue(tiny.isFastTier)
+        assertFalse(tiny.hasNativeThinking)
+        assertTrue(ModelCapabilitiesDetector.thinkingInstructionFor(tiny, userWantsThinking = true).contains("<think>"))
+    }
 }

@@ -17,7 +17,8 @@ data class HfGgufFile(
     val fileName: String,
     val sizeBytes: Long,
     val downloadUrl: String,
-    val isRecommended: Boolean
+    val isRecommended: Boolean,
+    val hasVisionProjector: Boolean = false
 )
 
 /**
@@ -60,6 +61,15 @@ object HfModelSearch {
         val url = "https://huggingface.co/api/models/$encodedRepo/tree/main"
         val body = httpGet(url)
         val arr = JSONArray(body)
+        // Detect if this Hugging Face repo includes a vision projector (mmproj*.gguf)
+        var repoHasMmproj = false
+        for (i in 0 until arr.length()) {
+            val path = arr.optJSONObject(i)?.optString("path", "")?.lowercase(java.util.Locale.US).orEmpty()
+            if (path.endsWith(".gguf") && path.contains("mmproj")) {
+                repoHasMmproj = true
+                break
+            }
+        }
         val files = mutableListOf<HfGgufFile>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -85,7 +95,8 @@ object HfModelSearch {
                     fileName = fileName,
                     sizeBytes = size,
                     downloadUrl = dlUrl,
-                    isRecommended = recommended
+                    isRecommended = recommended,
+                    hasVisionProjector = repoHasMmproj
                 )
             )
         }

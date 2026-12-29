@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lastSpeedText: String? = null
+    private var activeCapabilities: ModelCapabilities = ModelCapabilities()
     private var sessionUnlocked = false
 
     companion object {
@@ -886,13 +887,24 @@ class MainActivity : AppCompatActivity() {
             val isPartial = !isDownloaded && partFile.exists() && partFile.length() > 0L
             val isActive = isDownloaded && spec.fileName == activeFile
             val isBestForPhone = spec.id == recommendedId
+            val meta = if (isDownloaded) GgufMetadataReader.read(file) else null
+            val caps = ModelCapabilitiesDetector.detect(
+                nameOrFile = "${spec.displayName} ${spec.fileName}",
+                sizeBytes = if (isDownloaded) file.length() else spec.approxSizeBytes,
+                metadata = meta
+            )
 
             nameText.text = buildString {
                 append(spec.displayName)
                 if (isActive) append("  •  Active")
                 else if (isBestForPhone) append("  ★ Best for phone")
             }
-            subtitleText.text = spec.subtitle
+            val metaSummary = meta?.formatSummary().orEmpty()
+            subtitleText.text = buildString {
+                append(caps.formatBadges())
+                if (metaSummary.isNotBlank()) append("\nGGUF: $metaSummary")
+                else append("\n${spec.subtitle}")
+            }
             val savedBench = settings.getModelBenchmark(spec.fileName)
             val benchSuffix = if (savedBench > 0f) String.format(Locale.US, " • %.1f tok/s", savedBench) else ""
             metaText.text = when {
@@ -1005,7 +1017,12 @@ class MainActivity : AppCompatActivity() {
                     val tag = if (f.isRecommended) " ★ Recommended" else ""
                     val sizeText = if (f.sizeBytes > 0L) ModelCatalog.formatBytes(f.sizeBytes) else "Unknown size"
                     val warn = if (f.sizeBytes > 2_600_000_000L) " (Large!)" else ""
-                    "${f.fileName}\n$sizeText$tag$warn"
+                    val caps = ModelCapabilitiesDetector.detect(
+                        nameOrFile = "$repoId ${f.fileName}",
+                        sizeBytes = f.sizeBytes,
+                        repoHasMmproj = f.hasVisionProjector
+                    )
+                    "${f.fileName}\n$sizeText$tag$warn • ${caps.formatBadges()}"
                 }.toTypedArray()
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle(repoId)
@@ -1038,6 +1055,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Delete") { _, _ ->
                 if (isActive) {
                     engine.release()
+                    activeCapabilities = ModelCapabilities()
                     lastSpeedText = null
                     restoreReadyStatus()
                 }
@@ -1430,16 +1448,19 @@ class MainActivity : AppCompatActivity() {
         val assistantIdx = addChatBubble(ChatMessage(text = "…", isUser = false))
         val baseConfig = settings.loadGenerationConfig()
         val memoryBlock = UserMemoryStore.formatForSystemPrompt(filesDir)
-        val thinkInstruction = if (settings.thinkModeEnabled) {
-            "First write your brief step-by-step reasoning inside <think>...</think> tags, then write your friendly, natural reply after </think>. Reply directly to the user like a helpful chat assistant."
-        } else {
-            ""
-        }
+        val thinkInstruction = ModelCapabilitiesDetector.thinkingInstructionFor(
+            caps = activeCapabilities,
+            userWantsThinking = settings.thinkModeEnabled
+        )
         val combinedSystemPrompt = listOf(baseConfig.systemPrompt, memoryBlock.trim(), thinkInstruction)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
         val genConfig = baseConfig.copy(
-            maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(448) else baseConfig.maxTokens,
+            maxTokens = ModelCapabilitiesDetector.recommendedMaxTokens(
+                baseMaxTokens = baseConfig.maxTokens,
+                caps = activeCapabilities,
+                userWantsThinking = settings.thinkModeEnabled
+            ),
             systemPrompt = combinedSystemPrompt
         )
 
@@ -1727,15 +1748,26 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = "Loading ${file.name}…"
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { engine.loadModel(file, maxCtx = ctxSize, threadOverride = settings.threadCount).getOrThrow() }
+                runCatching {
+                    val loadedName = engine.loadModel(file, maxCtx = ctxSize, threadOverride = settings.threadCount).getOrThrow()
+                    val meta = GgufMetadataReader.read(file)
+                    val caps = ModelCapabilitiesDetector.detect(
+                        nameOrFile = loadedName,
+                        sizeBytes = file.length(),
+                        metadata = meta
+                    )
+                    loadedName to caps
+                }
             }
             crashGuardPrefs.edit().remove("pending_load_file").apply()
             if (isFinishing || isDestroyed) return@launch
-            result.onSuccess { name ->
+            result.onSuccess { (name, caps) ->
+                activeCapabilities = caps
                 settings.lastModelFile = name
                 lastSpeedText = null
                 binding.statusText.text = getString(R.string.status_ready, name)
-                addSystemNotice("Loaded model: $name (ctx=$ctxSize)")
+                val ggufLine = caps.metadata?.formatSummary()?.takeIf { it.isNotBlank() }?.let { "\nGGUF: $it" }.orEmpty()
+                addSystemNotice("Loaded model: $name (ctx=$ctxSize)\n${caps.formatBadges()} • Best for: ${caps.bestForHint()}$ggufLine")
                 // Automatically start the local PicoClaw API bridge on IO thread so non-techy users don't have to configure anything.
                 if (settings.autoApiServerEnabled && !LocalOpenAiServer.isRunning()) {
                     withContext(Dispatchers.IO) {
@@ -1746,6 +1778,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }.onFailure { err ->
+                activeCapabilities = ModelCapabilities()
                 binding.statusText.text = getString(R.string.status_no_model)
                 addSystemNotice("Error loading model: ${err.message}")
             }

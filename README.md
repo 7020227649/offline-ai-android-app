@@ -11,6 +11,12 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.10.0`
+- **Smart Binary GGUF Metadata Reader (`GgufMetadataReader.kt`):** Reads architecture, model name, size label, context length, and `tokenizer.chat_template` directly from any `.gguf` v2/v3 header in `< 5 ms` (zero external libraries).
+- **Automatic Model Capability Detection (`ModelCapabilities.kt`):** Detects **Native Thinking** (`DeepSeek-R1`, `Qwen3`, `QwQ`, or `<think>` in `chat_template`), **Coding**, **Vision-family (`mmproj` / Gemma-3-4B / VL / SmolVLM)**, **Tools**, **RAG**, and **Fast Tier** for both built-in models AND any future Hugging Face model!
+- **Smart Prompt Auto-Adaptation:** Avoids double-prompting `<think>` on native reasoning models (and bumps `maxTokens` floor to `512`), while adding concise `<think>` guidance only for general models.
+- **Live Capability Badges** inside **Models**, **Hugging Face search results** (auto-detecting companion `mmproj*.gguf` projectors), and loaded-model status messages.
+
 ## What's New in `v2.9.0`
 - **Share-to-Offline-Ai (`ACTION_SEND`):** Share text, URLs, images, PDFs, `.docx`, or `.xlsx` from any Android app directly into Offline Ai.
 - **Quick Settings Tile (`Jarvis AI`):** Toggle Jarvis WhatsApp Business auto-reply ON/OFF with one swipe from the notification shade.
