@@ -29,6 +29,14 @@ object ModelCatalog {
             approxSizeBytes = 105_454_432L
         ),
         ModelSpec(
+            id = "gemma-3-270m",
+            displayName = "Gemma-3-270M-Instruct",
+            subtitle = "Google ultra-tiny Gemma 3 (1–2 GB RAM)",
+            fileName = "google_gemma-3-270m-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/google_gemma-3-270m-it-GGUF/resolve/main/google_gemma-3-270m-it-Q4_K_M.gguf",
+            approxSizeBytes = 253_115_168L
+        ),
+        ModelSpec(
             id = "smollm2-360m",
             displayName = "SmolLM2-360M-Instruct",
             subtitle = "Tiny & smarter step up (2 GB RAM)",
@@ -59,6 +67,14 @@ object ModelCatalog {
             fileName = "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
             approxSizeBytes = 668_788_096L
+        ),
+        ModelSpec(
+            id = "gemma-3-1b",
+            displayName = "Gemma-3-1B-Instruct",
+            subtitle = "Google fast Gemma 3 1B (3+ GB RAM)",
+            fileName = "google_gemma-3-1b-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf",
+            approxSizeBytes = 806_058_496L
         ),
         ModelSpec(
             id = "llama-3.2-1b",
@@ -147,6 +163,14 @@ object ModelCatalog {
             fileName = "Phi-3.5-mini-instruct-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf",
             approxSizeBytes = 2_393_232_672L
+        ),
+        ModelSpec(
+            id = "gemma-3-4b",
+            displayName = "Gemma-3-4B-Instruct",
+            subtitle = "Google flagship Gemma 3 4B (8+ GB RAM)",
+            fileName = "google_gemma-3-4b-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf",
+            approxSizeBytes = 2_489_758_112L
         )
     )
 
