@@ -46,7 +46,22 @@ object BusinessKnowledge {
             text = "Opportunity types on Global Social Work Jobs: Full-time salaried NGO & CSR vacancies, hospital & clinical social work, fresher entry-level jobs, BSW/MSW student fieldwork internships, fellowships, remote (WFH), and international social-sector roles across India & worldwide."
         ),
         KnowledgeChunk(
-            keywords = listOf("free", "price", "cost", "fee", "charge", "scam", "fake", "deposit", "post job", "employer", "ngo post", "register", "2027", "march"),
+            keywords = listOf("how to register", "register", "signup", "sign up", "create account", "post job", "post a job", "publish", "employer signup", "ngo signup", "guide", "steps", "onboarding", "login"),
+            text = "Step-by-step: How an NGO/Employer registers to post jobs on Global Social Work Jobs:\n" +
+                "1. Open https://globalsocialworkjobs.com/ and tap Sign up (email/password or 1-click Google/LinkedIn).\n" +
+                "2. Select the NGO / Employer account (for NGOs, trusts, foundations, societies, Section 8 companies & CSR).\n" +
+                "3. Fill in your organization profile to get verified (Verified Organization badge).\n" +
+                "4. Open the built-in ATS dashboard and tap Post a Job or Internship.\n" +
+                "5. Listings sync automatically to Google Search & Google Jobs and are shared on the WhatsApp/Telegram channels."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("plan", "pricing", "pro", "super", "spotlight", "active candidate", "overage", "limit", "monthly", "razorpay", "upi"),
+            text = "Exact Pricing on Global Social Work Jobs (https://globalsocialworkjobs.com/pricing):\n" +
+                "• For Job Seekers: Free Forever (₹0) — unlimited applications, 1 PDF resume (max 2 MB), 7-stage tracker. Optional boosts: 1-Day Spotlight (₹19/24h), Active Candidate (₹199/mo).\n" +
+                "• For NGOs/Employers: Completely FREE till 31st March 2027! Standard free tier gives 5 jobs + 2 NGO internships/month (resets 1st of month). Pro (15 jobs + 10 internships/mo), Super (50 jobs + 50 internships/mo), extra jobs ₹29/₹19/₹9 via Razorpay."
+        ),
+        KnowledgeChunk(
+            keywords = listOf("free", "price", "cost", "fee", "charge", "scam", "fake", "deposit", "employer", "ngo post", "2027", "march"),
             text = "Pricing & Safety on Global Social Work Jobs: 100% FREE for job seekers — browsing, applying, and resume vault cost nothing. Strict anti-scam policy: zero placement or security-deposit fees. " +
                 "Special offer for NGOs & employers: Posting unlimited NGO/CSR jobs on Google Search & Google Jobs is completely FREE till 31st March 2027 (normally approved employers get up to 5 active free vacancies). Register at https://globalsocialworkjobs.com/"
         ),
@@ -84,6 +99,21 @@ object BusinessKnowledge {
         val lower = query.lowercase(Locale.US)
         val intro = if (includeIntro) "Hi! I'm $assistantName, Sagar Deshmukh's assistant. " else ""
         return when {
+            lower.contains("register") || lower.contains("sign up") || lower.contains("signup") ||
+                lower.contains("create account") || lower.contains("how to post") ||
+                (lower.contains("post") && lower.contains("job")) ->
+                "${intro}Here's how an NGO can register & post jobs FREE at https://globalsocialworkjobs.com/:\n" +
+                    "1) Tap Sign up (email or Google/LinkedIn)\n" +
+                    "2) Choose NGO / Employer & complete org profile for verification\n" +
+                    "3) Open your ATS Dashboard → Post a Job / Internship\n" +
+                    "It syncs to Google Jobs & our WhatsApp/Telegram channels! (Completely FREE till 31st March 2027.)"
+
+            lower.contains("pricing") || lower.contains("plan") || lower.contains("boost") ||
+                lower.contains("spotlight") || lower.contains("active candidate") ->
+                "${intro}Pricing at https://globalsocialworkjobs.com/pricing:\n" +
+                    "• Job seekers: ₹0 Free Forever (optional ₹19 1-Day Spotlight or ₹199/mo Active Candidate)\n" +
+                    "• NGOs/Employers: FREE till 31st March 2027 (standard free plan: 5 jobs + 2 internships/mo)."
+
             lower.contains("web4cause") || lower.contains("website") || lower.contains("seo") ||
                 lower.contains("80g") || lower.contains("razorpay") || lower.contains("donation") ->
                 "${intro}Web4Cause (https://web4cause.com/) builds fast NGO/nonprofit websites with 12A/80G compliance, Darpan ID displays, NGO SEO, Razorpay UPI donations, and instant 80G receipts. Share your NGO details and Sagar will reply shortly!"
