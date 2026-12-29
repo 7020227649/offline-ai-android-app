@@ -1,7 +1,5 @@
 package com.web4cause.offlineai
 
-import org.json.JSONObject
-
 data class AgentToolCall(
     val name: String,
     val arg: String
@@ -18,6 +16,8 @@ data class AgentToolCall(
  */
 object AgentToolExecutor {
     private val TOOL_TAG_REGEX = Regex("""<tool>\s*(\{.*?\})\s*</tool>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val NAME_FIELD_REGEX = Regex(""""name"\s*:\s*"((?:\\.|[^"\\])*)"""")
+    private val ARG_FIELD_REGEX = Regex(""""arg"\s*:\s*"((?:\\.|[^"\\])*)"""")
 
     val ALLOWED_TOOLS = setOf(
         "web_search",
@@ -42,13 +42,18 @@ object AgentToolExecutor {
     fun parseToolCall(rawOutput: String): AgentToolCall? {
         val match = TOOL_TAG_REGEX.find(rawOutput) ?: return null
         val jsonStr = match.groupValues[1].trim()
-        return runCatching {
-            val obj = JSONObject(jsonStr)
-            val name = obj.optString("name", "").trim().lowercase()
-            val arg = obj.optString("arg", "").trim()
-            if (name in ALLOWED_TOOLS) AgentToolCall(name, arg) else null
-        }.getOrNull()
+        val rawName = NAME_FIELD_REGEX.find(jsonStr)?.groupValues?.get(1) ?: return null
+        val rawArg = ARG_FIELD_REGEX.find(jsonStr)?.groupValues?.get(1).orEmpty()
+        val name = unescapeJson(rawName).trim().lowercase()
+        val arg = unescapeJson(rawArg).trim()
+        return if (name in ALLOWED_TOOLS) AgentToolCall(name, arg) else null
     }
+
+    private fun unescapeJson(s: String): String =
+        s.replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .replace("\\n", "\n")
+            .replace("\\t", "\t")
 
     /** Strips any `<tool>...</tool>` tags so raw protocol markup never leaks into UI. */
     fun stripToolTags(rawOutput: String): String =
