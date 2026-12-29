@@ -1,0 +1,160 @@
+package com.web4cause.offlineai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.Deflater
+
+class CoreLogicTest {
+
+    @Test
+    fun smartRouter_skipsWebSearchOnCasualAndCreativeChat() {
+        val casual = listOf("hi", "Hi!", "hii", "hello", "hey", "how are you?", "thanks", "ok", "tell me a joke", "write a poem about rain")
+        for (prompt in casual) {
+            val action = SmartRouter.route(prompt, userWebToggle = true)
+            assertTrue("Expected RunLlm for '$prompt'", action is RouteAction.RunLlm)
+            assertFalse("Expected no web search for '$prompt'", (action as RouteAction.RunLlm).autoWebSearch)
+        }
+    }
+
+    @Test
+    fun smartRouter_triggersWebSearchOnLiveQueries() {
+        val live = listOf("latest AI news", "weather in Pune", "search kotlin coroutines", "who is the CEO of OpenAI")
+        for (prompt in live) {
+            val action = SmartRouter.route(prompt, userWebToggle = false)
+            assertTrue("Expected RunLlm for '$prompt'", action is RouteAction.RunLlm)
+            assertTrue("Expected auto web search for '$prompt'", (action as RouteAction.RunLlm).autoWebSearch)
+        }
+    }
+
+    @Test
+    fun smartRouter_mathRequiresOperator() {
+        val yearAction = SmartRouter.route("what is 2026?", userWebToggle = false)
+        assertTrue(yearAction is RouteAction.RunLlm)
+
+        val mathAction = SmartRouter.route("calculate 438 * 29", userWebToggle = false)
+        assertEquals(RouteAction.InstantReply("Exact answer: 12702"), mathAction)
+    }
+
+    @Test
+    fun businessKnowledge_strictChatAvoidsFalsePositives() {
+        assertEquals("", BusinessKnowledge.retrieveContext("what is the capital of India?", strictForGeneralChat = true))
+        assertEquals("", BusinessKnowledge.retrieveContext("explain Python framework", strictForGeneralChat = true))
+        assertTrue(BusinessKnowledge.retrieveContext("how does web4cause build NGO websites?", strictForGeneralChat = true).contains("web4cause.com"))
+    }
+
+    @Test
+    fun businessKnowledge_customFaqOverridesFallback() {
+        val faqs = listOf(CustomFaqItem(listOf("coupon", "promo"), "Use code NGO50 at checkout!"))
+        val reply = BusinessKnowledge.quickFallbackReply("Do you have a coupon?", "Jarvis", includeIntro = false, customFaqs = faqs)
+        assertEquals("Use code NGO50 at checkout!", reply)
+    }
+
+    @Test
+    fun businessKnowledge_pricingCheckedBeforeRegistration() {
+        val reply = BusinessKnowledge.quickFallbackReply("how much to post a job?", "Jarvis", includeIntro = false)
+        assertTrue(reply.contains("pricing", ignoreCase = true))
+        assertTrue(reply.contains("FREE till 31st March 2027"))
+    }
+
+    @Test
+    fun jarvisSchedule_handlesDaytimeAndOvernight() {
+        assertTrue(JarvisStore.isWithinSchedule(enabled = false, startHour = 21, endHour = 9, currentHour = 14))
+        // Overnight 21 -> 9
+        assertTrue(JarvisStore.isWithinSchedule(enabled = true, startHour = 21, endHour = 9, currentHour = 22))
+        assertTrue(JarvisStore.isWithinSchedule(enabled = true, startHour = 21, endHour = 9, currentHour = 3))
+        assertFalse(JarvisStore.isWithinSchedule(enabled = true, startHour = 21, endHour = 9, currentHour = 12))
+        // Daytime 9 -> 18
+        assertTrue(JarvisStore.isWithinSchedule(enabled = true, startHour = 9, endHour = 18, currentHour = 10))
+        assertFalse(JarvisStore.isWithinSchedule(enabled = true, startHour = 9, endHour = 18, currentHour = 19))
+    }
+
+    @Test
+    fun markdownHelper_splitsThinkingClosedOpenAndLegacy() {
+        val closed = MarkdownHelper.splitThinking("<think>\nStep 1\n</think>\nHello there!")
+        assertTrue(closed.hasThinking)
+        assertFalse(closed.isStillThinking)
+        assertEquals("Step 1", closed.thinking)
+        assertEquals("Hello there!", closed.answer)
+
+        val open = MarkdownHelper.splitThinking("<think>\nStill thinking...")
+        assertTrue(open.hasThinking)
+        assertTrue(open.isStillThinking)
+        assertEquals("Still thinking...", open.thinking)
+
+        val legacy = MarkdownHelper.splitThinking("💭 Thinking:\nCheck facts\n\nAnswer:\nDone!\n\nSources:\n• Example")
+        assertTrue(legacy.hasThinking)
+        assertEquals("Check facts", legacy.thinking)
+        assertEquals("Done!", MarkdownHelper.toPlainAnswer("💭 Thinking:\nCheck facts\n\nAnswer:\nDone!\n\nSources:\n• Example"))
+    }
+
+    @Test
+    fun localRag_extractsFlateDecodePdfText() {
+        val streamContent = "BT (Hello Compressed PDF World) Tj [(Offline) -10 ( AI)] TJ ET".toByteArray(Charsets.ISO_8859_1)
+        val deflater = Deflater()
+        deflater.setInput(streamContent)
+        deflater.finish()
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            out.write(buf, 0, n)
+        }
+        deflater.end()
+
+        val pdfHeader = "%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n".toByteArray(Charsets.ISO_8859_1)
+        val pdfFooter = "\nendstream\nendobj\n%%EOF".toByteArray(Charsets.ISO_8859_1)
+        val pdfBytes = pdfHeader + out.toByteArray() + pdfFooter
+
+        val extracted = LocalRagEngine.extractBasicPdfText(pdfBytes)
+        assertTrue("Expected extracted PDF text, got: $extracted", extracted.contains("Hello Compressed PDF World"))
+        assertTrue("Expected TJ array text, got: $extracted", extracted.contains("Offline AI"))
+    }
+
+    @Test
+    fun officeFileUtils_roundTripsDocxAndXlsx() {
+        val tmpDir: File = Files.createTempDirectory("offlineai_test").toFile()
+        try {
+            val docx = File(tmpDir, "sample.docx")
+            OfficeFileUtils.writeDocx("Report Title", "# Heading\n- First bullet\nBody paragraph.", docx)
+            val text = OfficeFileUtils.readDocxText(docx.readBytes())
+            assertTrue(text.contains("Report Title"))
+            assertTrue(text.contains("First bullet"))
+            assertTrue(text.contains("Body paragraph."))
+
+            val xlsx = File(tmpDir, "sample.xlsx")
+            val rows = OfficeFileUtils.parseTableRows("| Name | Score |\n|---|---|\n| Asha | 95 |")
+            OfficeFileUtils.writeXlsx("Scores", rows, xlsx)
+            val csv = OfficeFileUtils.readXlsxAsCsv(xlsx.readBytes())
+            assertTrue(csv.contains("Name | Score"))
+            assertTrue(csv.contains("Asha | 95"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun modelCatalog_recommendsAppropriateTierForRam() {
+        assertEquals("smollm2-135m", ModelCatalog.recommendedModelIdForRamGb(2.0))
+        assertEquals("gemma-3-1b", ModelCatalog.recommendedModelIdForRamGb(3.0))
+        assertEquals("qwen2.5-1.5b", ModelCatalog.recommendedModelIdForRamGb(4.0))
+        assertEquals("qwen2.5-3b", ModelCatalog.recommendedModelIdForRamGb(6.0))
+        assertEquals("gemma-3-4b", ModelCatalog.recommendedModelIdForRamGb(8.0))
+    }
+
+    @Test
+    fun mindMapAndPptParsers_parseStructuredOutput() {
+        val root = MindMapParser.parseFromAiOutput("- AI\n  - Models\n    - Gemma\n  - Apps", "AI")
+        assertEquals("AI", root.label)
+        assertTrue(root.countNodes() >= 4)
+
+        val slides = PptParser.parseFromAiOutput("Slide 1: Intro\n- Point A\n- Point B\nSlide 2: Summary\n- Point C", "Deck")
+        assertEquals(2, slides.size)
+        assertEquals("Intro", slides[0].title)
+        assertEquals(2, slides[0].bullets.size)
+    }
+}

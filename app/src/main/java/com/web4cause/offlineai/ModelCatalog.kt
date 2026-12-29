@@ -174,6 +174,14 @@ object ModelCatalog {
         )
     )
 
+    fun recommendedModelIdForRamGb(totalRamGb: Double): String = when {
+        totalRamGb >= 7.0 -> "gemma-3-4b"
+        totalRamGb >= 5.5 -> "qwen2.5-3b"
+        totalRamGb >= 3.5 -> "qwen2.5-1.5b"
+        totalRamGb >= 2.5 -> "gemma-3-1b"
+        else -> "smollm2-135m"
+    }
+
     fun allAvailable(filesDir: File): List<ModelSpec> {
         val knownFiles = builtInModels.map { it.fileName }.toSet()
         val imported = filesDir.listFiles()

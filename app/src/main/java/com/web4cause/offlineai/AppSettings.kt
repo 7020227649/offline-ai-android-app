@@ -23,6 +23,7 @@ class AppSettings(context: Context) {
         private const val KEY_THINK_MODE = "think_mode_enabled"
         private const val KEY_THINK_MODE_V2_MIGRATED = "think_mode_v2_migrated"
         private const val KEY_AUTO_API_SERVER = "auto_api_server_enabled"
+        private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
         private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
         private const val KEY_JARVIS_NAME = "jarvis_name"
         private const val KEY_JARVIS_TARGET_PKG = "jarvis_target_pkg"
@@ -30,6 +31,10 @@ class AppSettings(context: Context) {
         private const val KEY_JARVIS_RULES = "jarvis_rules"
         private const val KEY_JARVIS_DELAY_SECONDS = "jarvis_delay_seconds"
         private const val KEY_JARVIS_PAUSE_MINUTES = "jarvis_pause_minutes"
+        private const val KEY_JARVIS_SCHEDULE_ENABLED = "jarvis_schedule_enabled"
+        private const val KEY_JARVIS_SCHEDULE_START = "jarvis_schedule_start_hour"
+        private const val KEY_JARVIS_SCHEDULE_END = "jarvis_schedule_end_hour"
+        private const val KEY_JARVIS_ALWAYS_ON = "jarvis_always_on_enabled"
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
@@ -94,6 +99,12 @@ class AppSettings(context: Context) {
             prefs.edit().putBoolean(KEY_AUTO_API_SERVER, value).apply()
         }
 
+    var autoSpeakEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SPEAK, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_SPEAK, value).apply()
+        }
+
     var jarvisEnabled: Boolean
         get() = prefs.getBoolean(KEY_JARVIS_ENABLED, false)
         set(value) {
@@ -135,5 +146,29 @@ class AppSettings(context: Context) {
         get() = prefs.getInt(KEY_JARVIS_PAUSE_MINUTES, DEFAULT_JARVIS_PAUSE_MINUTES).coerceIn(1, 120)
         set(value) {
             prefs.edit().putInt(KEY_JARVIS_PAUSE_MINUTES, value.coerceIn(1, 120)).apply()
+        }
+
+    var jarvisScheduleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_JARVIS_SCHEDULE_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_JARVIS_SCHEDULE_ENABLED, value).apply()
+        }
+
+    var jarvisScheduleStartHour: Int
+        get() = prefs.getInt(KEY_JARVIS_SCHEDULE_START, 21).coerceIn(0, 23)
+        set(value) {
+            prefs.edit().putInt(KEY_JARVIS_SCHEDULE_START, value.coerceIn(0, 23)).apply()
+        }
+
+    var jarvisScheduleEndHour: Int
+        get() = prefs.getInt(KEY_JARVIS_SCHEDULE_END, 9).coerceIn(0, 23)
+        set(value) {
+            prefs.edit().putInt(KEY_JARVIS_SCHEDULE_END, value.coerceIn(0, 23)).apply()
+        }
+
+    var jarvisAlwaysOnEnabled: Boolean
+        get() = prefs.getBoolean(KEY_JARVIS_ALWAYS_ON, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_JARVIS_ALWAYS_ON, value).apply()
         }
 }

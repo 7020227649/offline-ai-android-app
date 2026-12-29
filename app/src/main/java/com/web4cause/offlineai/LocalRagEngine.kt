@@ -2,8 +2,10 @@ package com.web4cause.offlineai
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.zip.Inflater
 import kotlin.math.ln
 
 data class RagDocMeta(
@@ -39,7 +41,11 @@ object LocalRagEngine {
     )
 
     private val TOKEN_REGEX = Regex("[a-z0-9]+")
-    private val PDF_TEXT_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj""")
+    private val PDF_TEXT_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")""")
+    private val PDF_TEXT_ARRAY_REGEX = Regex("""\[(.*?)\]\s*TJ""", RegexOption.DOT_MATCHES_ALL)
+    private val PDF_INNER_PAREN_REGEX = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)""")
+    private val PDF_STREAM_REGEX = Regex("""stream\r?\n(.*?)\r?\nendstream""", RegexOption.DOT_MATCHES_ALL)
+    private const val MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
 
     fun addDocument(filesDir: File, name: String, bytes: ByteArray): Result<RagDocMeta> = runCatching {
         val rawText = when {
@@ -162,7 +168,7 @@ object LocalRagEngine {
         }.trim()
     }
 
-    private fun chunkText(text: String): List<String> {
+    internal fun chunkText(text: String): List<String> {
         val chunks = mutableListOf<String>()
         var start = 0
         while (start < text.length) {
@@ -174,25 +180,87 @@ object LocalRagEngine {
         return chunks.filter { it.isNotEmpty() }
     }
 
-    private fun tokenize(text: String): List<String> {
+    internal fun tokenize(text: String): List<String> {
         return TOKEN_REGEX.findAll(text.lowercase(Locale.US))
             .map { it.value }
             .filter { it.length >= 2 && it !in STOP_WORDS }
             .toList()
     }
 
-    private fun extractBasicPdfText(bytes: ByteArray): String {
+    /**
+     * Extracts plain text from both uncompressed PDFs and FlateDecode-compressed
+     * PDF streams using pure-Kotlin java.util.zip.Inflater (zero extra dependencies).
+     */
+    internal fun extractBasicPdfText(bytes: ByteArray): String {
         val rawLatin = String(bytes, Charsets.ISO_8859_1)
-        return PDF_TEXT_PAREN_REGEX.findAll(rawLatin)
-            .map { match ->
-                match.groupValues[1]
-                    .replace("\\n", " ")
-                    .replace("\\r", " ")
-                    .replace("\\(", "(")
-                    .replace("\\)", ")")
-                    .replace("\\\\", "\\")
+        val out = StringBuilder()
+
+        // 1. Direct uncompressed text operators
+        appendPdfTextOperators(rawLatin, out)
+
+        // 2. Compressed FlateDecode streams
+        var streamStart = 0
+        while (out.length < MAX_DOC_CHARS) {
+            val match = PDF_STREAM_REGEX.find(rawLatin, streamStart) ?: break
+            streamStart = match.range.last + 1
+            val headerStart = (match.range.first - 240).coerceAtLeast(0)
+            val dictHeader = rawLatin.substring(headerStart, match.range.first)
+            if (!dictHeader.contains("FlateDecode", ignoreCase = true)) continue
+
+            val compressed = match.groupValues[1].toByteArray(Charsets.ISO_8859_1)
+            val inflated = inflateFlateStream(compressed) ?: continue
+            val decodedText = String(inflated, Charsets.ISO_8859_1)
+            appendPdfTextOperators(decodedText, out)
+        }
+
+        return out.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun appendPdfTextOperators(content: String, out: StringBuilder) {
+        if (out.length >= MAX_DOC_CHARS) return
+        for (m in PDF_TEXT_PAREN_REGEX.findAll(content)) {
+            if (out.length >= MAX_DOC_CHARS) break
+            out.append(unescapePdfString(m.groupValues[1])).append(' ')
+        }
+        for (arrMatch in PDF_TEXT_ARRAY_REGEX.findAll(content)) {
+            if (out.length >= MAX_DOC_CHARS) break
+            for (pm in PDF_INNER_PAREN_REGEX.findAll(arrMatch.groupValues[1])) {
+                out.append(unescapePdfString(pm.groupValues[1]))
             }
-            .joinToString(" ")
+            out.append(' ')
+        }
+    }
+
+    private fun unescapePdfString(raw: String): String =
+        raw.replace("\\n", " ")
+            .replace("\\r", " ")
+            .replace("\\t", " ")
+            .replace("\\(", "(")
+            .replace("\\)", ")")
+            .replace("\\\\", "\\")
+
+    private fun inflateFlateStream(data: ByteArray): ByteArray? {
+        fun tryInflate(nowrap: Boolean): ByteArray? = runCatching {
+            val inflater = Inflater(nowrap)
+            try {
+                inflater.setInput(data)
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                while (!inflater.finished() && out.size() < MAX_PDF_STREAM_BYTES) {
+                    val count = inflater.inflate(buf)
+                    if (count == 0) {
+                        if (inflater.needsInput() || inflater.needsDictionary()) break
+                    } else {
+                        out.write(buf, 0, count)
+                    }
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            } finally {
+                inflater.end()
+            }
+        }.getOrNull()
+
+        return tryInflate(nowrap = false) ?: tryInflate(nowrap = true)
     }
 
     private fun loadAllChunks(filesDir: File): List<RagChunk> {

@@ -104,10 +104,16 @@ object BusinessKnowledge {
     fun retrieveContext(
         query: String,
         maxChunks: Int = 3,
-        strictForGeneralChat: Boolean = true
+        strictForGeneralChat: Boolean = true,
+        customFaqs: List<CustomFaqItem> = emptyList()
     ): String {
         val text = query.trim()
         if (text.isEmpty()) return ""
+
+        // Match user-editable custom FAQs first (highest priority, no rebuild required)
+        val matchedCustom = customFaqs.filter { faq ->
+            faq.keywords.any { kw -> kwToRegex(kw).containsMatchIn(text) }
+        }.map { it.answer }
 
         val scored = chunks.mapNotNull { chunk ->
             val strongHits = chunk.strongRegexes.count { it.containsMatchIn(text) }
@@ -119,13 +125,14 @@ object BusinessKnowledge {
                 totalScore >= 1
             }
             if (passes) chunk to totalScore else null
-        }.sortedByDescending { it.second }.take(maxChunks)
+        }.sortedByDescending { it.second }.take(maxChunks).map { it.first.text }
 
-        if (scored.isEmpty()) return ""
+        val combined = (matchedCustom + scored).distinct().take(maxChunks)
+        if (combined.isEmpty()) return ""
         return buildString {
             append("Verified business facts (use these accurately):\n")
-            for ((chunk, _) in scored) {
-                append("- ${chunk.text}\n")
+            for (fact in combined) {
+                append("- $fact\n")
             }
         }.trim()
     }
@@ -161,7 +168,8 @@ object BusinessKnowledge {
         assistantName: String,
         includeIntro: Boolean,
         previousTopic: String? = null,
-        isDelayedTakeover: Boolean = false
+        isDelayedTakeover: Boolean = false,
+        customFaqs: List<CustomFaqItem> = emptyList()
     ): String {
         val lower = query.lowercase(Locale.US)
         val intro = if (includeIntro) {
@@ -172,6 +180,14 @@ object BusinessKnowledge {
             }
         } else {
             ""
+        }
+
+        // Check user-editable custom FAQs first!
+        val customMatch = customFaqs.firstOrNull { faq ->
+            faq.keywords.any { kw -> kwToRegex(kw).containsMatchIn(query) }
+        }
+        if (customMatch != null) {
+            return "$intro${customMatch.answer}"
         }
 
         val isFollowUp = lower.contains("how much") || lower.contains("cost") || lower.contains("price") ||

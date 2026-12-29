@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Offline Ai</string>
     <string name="company_name">web4cause.com</string>
+    <string name="chats_button">Chats</string>
     <string name="models_button">Models</string>
     <string name="import_button">Import</string>
     <string name="settings_button">Settings</string>
@@ -14,6 +15,8 @@
     <string name="docs_button">Docs</string>
     <string name="memory_button">Memory</string>
     <string name="voice_button">Mic</string>
+    <string name="tts_on">TTS: ON</string>
+    <string name="tts_off">TTS: OFF</string>
     <string name="attached_image_desc">Attached image</string>
     <string name="web_search_on">Web: ON</string>
     <string name="web_search_off">Web: Auto</string>

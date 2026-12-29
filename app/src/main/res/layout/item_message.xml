@@ -25,6 +25,38 @@
             android:scaleType="centerCrop"
             android:visibility="gone" />
 
+        <LinearLayout
+            android:id="@+id/thinkingCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_thinking_card"
+            android:orientation="vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/thinkingHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="💭 Thought process  (tap to hide)"
+                android:textColor="#93C5FD"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/thinkingBody"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:lineSpacingMultiplier="1.15"
+                android:maxWidth="264dp"
+                android:textColor="#94A3B8"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/messageText"
             android:layout_width="wrap_content"

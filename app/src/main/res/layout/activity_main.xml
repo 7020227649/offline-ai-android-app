@@ -78,6 +78,19 @@
             android:orientation="horizontal">
 
             <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/chatsButton"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill_chip"
+                android:text="@string/chats_button"
+                android:textAllCaps="false"
+                android:textColor="#7DD3FC"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/modelsButton"
                 android:layout_width="0dp"
                 android:layout_height="34dp"
@@ -336,6 +349,20 @@
                 android:minHeight="0dp"
                 android:paddingHorizontal="13dp"
                 android:text="@string/voice_button"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/autoSpeakToggleButton"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_pill_chip"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="13dp"
+                android:text="@string/tts_off"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="11.5sp" />

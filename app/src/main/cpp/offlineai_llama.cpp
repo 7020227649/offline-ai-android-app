@@ -24,6 +24,7 @@ llama_context* g_ctx = nullptr;
 const llama_vocab* g_vocab = nullptr;
 int32_t g_n_ctx = 0;
 int32_t g_n_batch = 512;
+std::vector<llama_token> g_cached_tokens;
 
 constexpr const char* kStopMarkers[] = {
     "<|im_end|>",
@@ -47,6 +48,7 @@ void free_model_locked() {
     }
     g_vocab = nullptr;
     g_n_ctx = 0;
+    g_cached_tokens.clear();
 }
 
 jbyteArray string_to_byte_array(JNIEnv* env, const std::string& text) {
@@ -360,23 +362,49 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
         break;
     }
 
+    const int32_t total_prompt = static_cast<int32_t>(tokens.size());
+    int32_t common_prefix = 0;
     llama_memory_t mem = llama_get_memory(g_ctx);
     if (mem) {
-        llama_memory_clear(mem, true);
+        const size_t max_match = std::min(g_cached_tokens.size(), tokens.size());
+        size_t match = 0;
+        while (match < max_match && g_cached_tokens[match] == tokens[match]) {
+            ++match;
+        }
+        // Always leave at least 1 prompt token to decode so logits are fresh for sampling.
+        if (match >= static_cast<size_t>(total_prompt) && total_prompt > 0) {
+            match = static_cast<size_t>(total_prompt - 1);
+        }
+        if (match > 0) {
+            if (llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(match), -1)) {
+                common_prefix = static_cast<int32_t>(match);
+                g_cached_tokens.resize(match);
+                LOGI("KV-cache hit: reused %d/%d prompt tokens", common_prefix, total_prompt);
+            } else {
+                llama_memory_clear(mem, true);
+                g_cached_tokens.clear();
+                common_prefix = 0;
+            }
+        } else {
+            llama_memory_clear(mem, true);
+            g_cached_tokens.clear();
+        }
     }
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    const int32_t total_prompt = static_cast<int32_t>(tokens.size());
-    for (int32_t offset = 0; offset < total_prompt; offset += g_n_batch) {
+    for (int32_t offset = common_prefix; offset < total_prompt; offset += g_n_batch) {
         if (g_stop_requested.load()) {
             return nullptr;
         }
         int32_t chunk = std::min<int32_t>(g_n_batch, total_prompt - offset);
         llama_batch batch = llama_batch_get_one(tokens.data() + offset, chunk);
         if (llama_decode(g_ctx, batch) != 0) {
+            g_cached_tokens.clear();
+            if (mem) llama_memory_clear(mem, true);
             return string_to_byte_array(env, "Error during prompt evaluation.");
         }
+        g_cached_tokens.insert(g_cached_tokens.end(), tokens.begin() + offset, tokens.begin() + offset + chunk);
     }
 
     llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -434,8 +462,10 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
         llama_batch batch = llama_batch_get_one(&tok, 1);
         if (llama_decode(g_ctx, batch) != 0) {
             LOGE("llama_decode failed during generation at token %d", i);
+            g_cached_tokens.clear();
             break;
         }
+        g_cached_tokens.push_back(tok);
     }
 #pragma clang diagnostic pop
 

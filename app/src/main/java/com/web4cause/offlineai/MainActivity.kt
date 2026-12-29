@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settings: AppSettings
     private val messages = mutableListOf<ChatMessage>()
     private val conversationHistory = mutableListOf<ChatMessage>()
+    private var currentThread = ChatThread()
     private lateinit var adapter: ChatAdapter
     private val engine get() = EngineHolder.engine
     private var isBusy = false
@@ -100,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         settings = AppSettings(this)
+        JarvisLog.init(filesDir)
 
         showLastCrashIfAny()
 
@@ -114,11 +116,18 @@ class MainActivity : AppCompatActivity() {
 
         updateWebToggleUi()
         updateThinkToggleUi()
+        updateAutoSpeakUi()
         updateApiBridgeUi()
         initTextToSpeech()
         loadSavedChatHistory()
-        cleanupPartFiles()
         autoLoadLastModel()
+        if (settings.jarvisAlwaysOnEnabled && !JarvisForegroundService.isRunning()) {
+            JarvisForegroundService.start(this)
+        }
+
+        binding.chatsButton.setOnClickListener {
+            if (!isBusy) showChatsDialog()
+        }
 
         binding.modelsButton.setOnClickListener {
             if (!isBusy) showModelsDialog()
@@ -136,9 +145,11 @@ class MainActivity : AppCompatActivity() {
             if (!isBusy) {
                 clearPendingImage(deleteFile = true)
                 conversationHistory.clear()
+                currentThread.messages.clear()
+                currentThread.title = "New Chat"
+                ChatThreadStore.saveOrUpdate(filesDir, currentThread)
                 adapter.clear()
                 ImageAttachmentHelper.clearCache()
-                ChatStorage.clear(filesDir)
                 addSystemNotice(getString(R.string.welcome_message))
                 binding.quickPromptsBar.visibility = View.VISIBLE
             }
@@ -174,6 +185,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.voiceButton.setOnClickListener {
             if (!isBusy && !isGenerating) launchVoiceInput()
+        }
+
+        binding.autoSpeakToggleButton.setOnClickListener {
+            settings.autoSpeakEnabled = !settings.autoSpeakEnabled
+            updateAutoSpeakUi()
         }
 
         binding.removeAttachmentButton.setOnClickListener {
@@ -241,6 +257,17 @@ class MainActivity : AppCompatActivity() {
         binding.thinkToggleButton.alpha = if (enabled) 1.0f else 0.78f
     }
 
+    private fun updateAutoSpeakUi() {
+        val enabled = settings.autoSpeakEnabled
+        binding.autoSpeakToggleButton.text = getString(
+            if (enabled) R.string.tts_on else R.string.tts_off
+        )
+        binding.autoSpeakToggleButton.setBackgroundResource(
+            if (enabled) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
+        )
+        binding.autoSpeakToggleButton.alpha = if (enabled) 1.0f else 0.78f
+    }
+
     private fun updateApiBridgeUi() {
         val active = LocalOpenAiServer.isRunning()
         binding.apiBridgeButton.text = getString(
@@ -278,11 +305,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun recommendedContextSize(): Int {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 1024
+    private fun totalRamGb(): Double {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 4.0
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
+        return info.totalMem / (1024.0 * 1024.0 * 1024.0)
+    }
+
+    private fun recommendedContextSize(): Int {
+        val totalGb = totalRamGb()
         return when {
             totalGb >= 5.5 -> 2048
             totalGb >= 3.5 -> 1536
@@ -318,7 +349,134 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Text-to-speech is not ready yet.", Toast.LENGTH_SHORT).show()
             return
         }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "offline_ai_${System.currentTimeMillis()}")
+        val clean = MarkdownHelper.toPlainAnswer(text)
+        if (clean.isEmpty()) return
+        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "offline_ai_${System.currentTimeMillis()}")
+    }
+
+    private fun showChatsDialog() {
+        val allThreads = ChatThreadStore.loadAll(filesDir)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val searchInput = EditText(this).apply {
+            hint = "Search chats…"
+            setSingleLine(true)
+        }
+        val listView = android.widget.ListView(this)
+        var shownThreads = allThreads.toList()
+        val listAdapter = android.widget.ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            shownThreads.map { t ->
+                val activeMark = if (t.id == currentThread.id) "● " else ""
+                "$activeMark${t.title} (${t.messages.size})"
+            }.toMutableList()
+        )
+        listView.adapter = listAdapter
+
+        fun refreshList(query: String) {
+            shownThreads = ChatThreadStore.search(filesDir, query)
+            listAdapter.clear()
+            listAdapter.addAll(shownThreads.map { t ->
+                val activeMark = if (t.id == currentThread.id) "● " else ""
+                "$activeMark${t.title} (${t.messages.size})"
+            })
+            listAdapter.notifyDataSetChanged()
+        }
+
+        searchInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                refreshList(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
+        box.addView(searchInput)
+        box.addView(listView)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Chats (${allThreads.size})")
+            .setView(box)
+            .setPositiveButton("+ New Chat") { _, _ ->
+                startNewChatThread()
+            }
+            .setNegativeButton("Close", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            val chosen = shownThreads.getOrNull(pos) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            switchToThread(chosen)
+        }
+
+        listView.setOnItemLongClickListener { _, _, pos, _ ->
+            val chosen = shownThreads.getOrNull(pos) ?: return@setOnItemLongClickListener true
+            AlertDialog.Builder(this)
+                .setTitle(chosen.title)
+                .setItems(arrayOf("Rename", "Delete")) { _, action ->
+                    if (action == 0) {
+                        val input = EditText(this).apply {
+                            setText(chosen.title)
+                            setSelection(chosen.title.length)
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Rename Chat")
+                            .setView(input)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Save") { _, _ ->
+                                val nextTitle = input.text?.toString().orEmpty()
+                                ChatThreadStore.rename(filesDir, chosen.id, nextTitle)
+                                if (currentThread.id == chosen.id) {
+                                    currentThread.title = nextTitle.trim().ifEmpty { currentThread.title }
+                                }
+                                refreshList(searchInput.text?.toString().orEmpty())
+                            }
+                            .show()
+                    } else {
+                        ChatThreadStore.delete(filesDir, chosen.id)
+                        if (currentThread.id == chosen.id) {
+                            val next = ChatThreadStore.loadAll(filesDir).firstOrNull()
+                            if (next != null) switchToThread(next) else startNewChatThread()
+                        }
+                        refreshList(searchInput.text?.toString().orEmpty())
+                    }
+                }
+                .show()
+            true
+        }
+
+        dialog.show()
+    }
+
+    private fun startNewChatThread() {
+        clearPendingImage(deleteFile = true)
+        currentThread = ChatThread(title = "New Chat")
+        ChatThreadStore.setActiveThreadId(filesDir, currentThread.id)
+        conversationHistory.clear()
+        adapter.clear()
+        addSystemNotice(getString(R.string.welcome_message))
+        binding.quickPromptsBar.visibility = View.VISIBLE
+    }
+
+    private fun switchToThread(thread: ChatThread) {
+        clearPendingImage(deleteFile = true)
+        currentThread = thread
+        ChatThreadStore.setActiveThreadId(filesDir, thread.id)
+        conversationHistory.clear()
+        conversationHistory.addAll(thread.messages)
+        if (thread.messages.isEmpty()) {
+            adapter.clear()
+            addSystemNotice(getString(R.string.welcome_message))
+            binding.quickPromptsBar.visibility = View.VISIBLE
+        } else {
+            adapter.replaceAll(thread.messages)
+            binding.quickPromptsBar.visibility = View.GONE
+            scrollToBottom()
+        }
     }
 
     private fun showDocsDialog() {
@@ -501,13 +659,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun cleanupPartFiles() {
-        filesDir.listFiles()
-            .orEmpty()
-            .filter { it.isFile && it.name.endsWith(".part") }
-            .forEach { it.delete() }
-    }
-
     private fun autoLoadLastModel() {
         val crashGuardPrefs = getSharedPreferences("offline_ai_guard", Context.MODE_PRIVATE)
         val crashedFile = crashGuardPrefs.getString("pending_load_file", null)
@@ -555,6 +706,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val activeFile = engine.currentModelName()
+        val ramGb = totalRamGb()
+        val recommendedId = ModelCatalog.recommendedModelIdForRamGb(ramGb)
         val specs = ModelCatalog.allAvailable(filesDir)
 
         for (spec in specs) {
@@ -566,15 +719,25 @@ class MainActivity : AppCompatActivity() {
             val deleteBtn = itemView.findViewById<Button>(R.id.modelDeleteButton)
 
             val file = File(filesDir, spec.fileName)
+            val partFile = ModelDownloader.partialFile(filesDir, spec.fileName)
             val isDownloaded = file.exists() && file.length() >= ModelCatalog.MIN_MODEL_BYTES
+            val isPartial = !isDownloaded && partFile.exists() && partFile.length() > 0L
             val isActive = isDownloaded && spec.fileName == activeFile
+            val isBestForPhone = spec.id == recommendedId
 
-            nameText.text = if (isActive) "${spec.displayName}  •  Active" else spec.displayName
+            nameText.text = buildString {
+                append(spec.displayName)
+                if (isActive) append("  •  Active")
+                else if (isBestForPhone) append("  ★ Best for phone")
+            }
             subtitleText.text = spec.subtitle
-            metaText.text = if (isDownloaded) {
-                "Downloaded • ${ModelCatalog.formatBytes(file.length())}"
-            } else {
-                "Download size • ~${ModelCatalog.formatBytes(spec.approxSizeBytes)}"
+            metaText.text = when {
+                isDownloaded -> "Downloaded • ${ModelCatalog.formatBytes(file.length())}"
+                isPartial -> {
+                    val pct = ((partFile.length() * 100L) / spec.approxSizeBytes.coerceAtLeast(1L)).coerceIn(1, 99)
+                    "Paused • ${ModelCatalog.formatBytes(partFile.length())} / ~${ModelCatalog.formatBytes(spec.approxSizeBytes)} ($pct%)"
+                }
+                else -> "Download size • ~${ModelCatalog.formatBytes(spec.approxSizeBytes)}"
             }
 
             if (isActive) {
@@ -588,7 +751,7 @@ class MainActivity : AppCompatActivity() {
                     loadLocalFile(file)
                 }
             } else if (spec.downloadUrl != null) {
-                primaryBtn.text = getString(R.string.download_button)
+                primaryBtn.text = if (isPartial) "Resume" else getString(R.string.download_button)
                 primaryBtn.isEnabled = true
                 primaryBtn.setOnClickListener {
                     dialog.dismiss()
@@ -797,25 +960,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadSavedChatHistory() {
-        val saved = ChatStorage.load(filesDir)
-        if (saved.isEmpty()) {
+        val all = ChatThreadStore.loadAll(filesDir)
+        val activeId = ChatThreadStore.getActiveThreadId(filesDir)
+        val target = all.firstOrNull { it.id == activeId } ?: all.firstOrNull()
+        if (target == null || target.messages.isEmpty()) {
+            currentThread = target ?: ChatThread(title = "New Chat")
+            ChatThreadStore.setActiveThreadId(filesDir, currentThread.id)
             addSystemNotice(getString(R.string.welcome_message))
             binding.quickPromptsBar.visibility = View.VISIBLE
             return
         }
+        currentThread = target
         binding.quickPromptsBar.visibility = View.GONE
-        // Keep full saved history so persisting later never truncates older messages.
-        conversationHistory.addAll(saved)
-        for (msg in saved) {
+        conversationHistory.addAll(target.messages)
+        for (msg in target.messages) {
             adapter.addMessage(msg)
         }
         binding.chatRecyclerView.scrollToPosition(messages.lastIndex)
     }
 
     private fun persistChatHistory() {
-        val snapshot = conversationHistory.toList()
+        if (currentThread.title == "New Chat") {
+            conversationHistory.firstOrNull { it.isUser }?.text?.let { first ->
+                currentThread.title = ChatThreadStore.suggestTitle(first)
+            }
+        }
+        currentThread.messages.clear()
+        currentThread.messages.addAll(conversationHistory)
+        val threadSnapshot = ChatThread(
+            id = currentThread.id,
+            title = currentThread.title,
+            updatedAt = System.currentTimeMillis(),
+            messages = currentThread.messages.toMutableList()
+        )
         lifecycleScope.launch(Dispatchers.IO) {
-            ChatStorage.save(filesDir, snapshot)
+            ChatThreadStore.saveOrUpdate(filesDir, threadSnapshot)
         }
     }
 
@@ -982,8 +1161,14 @@ class MainActivity : AppCompatActivity() {
         val buffer = StringBuilder()
 
         lifecycleScope.launch {
-            val businessContext = BusinessKnowledge.retrieveContext(displayUserText, maxChunks = 3)
             val ragContext = withContext(Dispatchers.IO) {
+                val customFaqs = JarvisStore.loadFaqs(filesDir)
+                val businessContext = BusinessKnowledge.retrieveContext(
+                    displayUserText,
+                    maxChunks = 3,
+                    strictForGeneralChat = true,
+                    customFaqs = customFaqs
+                )
                 val docCtx = LocalRagEngine.retrieveContext(filesDir, displayUserText, topK = 3)
                 listOf(businessContext, docCtx).filter { it.isNotBlank() }.joinToString("\n\n")
             }
@@ -1094,6 +1279,9 @@ class MainActivity : AppCompatActivity() {
                 scrollToBottom()
                 if (rawReply.isNotEmpty()) {
                     conversationHistory.add(ChatMessage(text = displayText, isUser = false))
+                    if (settings.autoSpeakEnabled && !stopRequested) {
+                        speakText(rawReply)
+                    }
                 } else {
                     if (conversationHistory.isNotEmpty() && conversationHistory.last() == userMsg) {
                         conversationHistory.removeAt(conversationHistory.lastIndex)
@@ -1151,107 +1339,51 @@ class MainActivity : AppCompatActivity() {
         append(userText)
     }
 
-    private fun openWithRedirects(initialUrl: String): HttpURLConnection {
-        var currentUrl = initialUrl
-        repeat(MAX_REDIRECTS) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "OfflineAi/2.6 (web4cause.com)")
-            }
-            conn.connect()
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) {
-                    error("Redirect missing Location header (HTTP $code)")
-                }
-                currentUrl = URL(URL(currentUrl), location).toString()
-            } else if (code in 200..299) {
-                return conn
-            } else {
-                conn.disconnect()
-                error("HTTP $code")
-            }
-        }
-        error("Too many redirects")
-    }
-
     private fun downloadModel(spec: ModelSpec) {
         val url = spec.downloadUrl ?: return
-        val requiredBytes = spec.approxSizeBytes + 50_000_000L
-        if (filesDir.usableSpace < requiredBytes) {
+        val dest = File(filesDir, spec.fileName)
+        val temp = ModelDownloader.partialFile(filesDir, spec.fileName)
+        val alreadyBytes = if (temp.exists()) temp.length() else 0L
+        val remainingNeeded = (spec.approxSizeBytes - alreadyBytes).coerceAtLeast(0L) + 50_000_000L
+        if (filesDir.usableSpace < remainingNeeded) {
             addSystemNotice(
                 "Not enough storage to download ${spec.displayName}. " +
-                    "Need ~${ModelCatalog.formatBytes(requiredBytes)}, " +
+                    "Need ~${ModelCatalog.formatBytes(remainingNeeded)}, " +
                     "available: ${ModelCatalog.formatBytes(filesDir.usableSpace)}."
             )
             return
         }
-        val dest = File(filesDir, spec.fileName)
-        val temp = File(filesDir, "${spec.fileName}.part")
         setBusy(true)
-        binding.statusText.text = "Downloading ${spec.displayName}…"
+        binding.statusText.text = if (alreadyBytes > 0L) {
+            "Resuming ${spec.displayName}…"
+        } else {
+            "Downloading ${spec.displayName}…"
+        }
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val conn = openWithRedirects(url)
-                    try {
-                        val total = conn.contentLengthLong
-                        var downloaded = 0L
-                        var lastPct = -1
-
-                        conn.inputStream.use { input ->
-                            temp.outputStream().use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    ensureActive()
-                                    val read = input.read(buf)
-                                    if (read <= 0) break
-                                    output.write(buf, 0, read)
-                                    downloaded += read
-                                    if (total > 0) {
-                                        val pct = ((downloaded * 100) / total).toInt()
-                                        if (pct != lastPct) {
-                                            lastPct = pct
-                                            withContext(Dispatchers.Main) {
-                                                if (!isFinishing && !isDestroyed) {
-                                                    binding.statusText.text =
-                                                        "Downloading ${spec.displayName}… $pct%"
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                ModelDownloader.downloadWithResume(
+                    context = applicationContext,
+                    initialUrl = url,
+                    dest = dest,
+                    temp = temp,
+                    displayName = spec.displayName
+                ) { pct, _, _ ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            binding.statusText.text = "Downloading ${spec.displayName}… $pct%"
                         }
-
-                        if (downloaded < ModelCatalog.MIN_MODEL_BYTES || (total > 0 && downloaded < total)) {
-                            error("Incomplete download ($downloaded bytes)")
-                        }
-                        if (dest.exists()) dest.delete()
-                        if (!temp.renameTo(dest)) {
-                            error("Could not finalize downloaded file")
-                        }
-                        dest
-                    } catch (e: CancellationException) {
-                        temp.delete()
-                        throw e
-                    } finally {
-                        conn.disconnect()
                     }
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
 
             result.onSuccess { file ->
                 loadLocalFile(file)
             }.onFailure { err ->
-                temp.delete()
-                binding.statusText.text = getString(R.string.status_no_model)
-                addSystemNotice("Download failed: ${err.message}")
+                // Keep .part file so the user can resume seamlessly from Models!
+                restoreReadyStatus()
+                addSystemNotice("Download paused: ${err.message}")
                 setBusy(false)
             }
         }
@@ -1276,9 +1408,9 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    if (temp.length() < ModelCatalog.MIN_MODEL_BYTES) {
+                    if (temp.length() < ModelCatalog.MIN_MODEL_BYTES || !ModelDownloader.hasGgufMagic(temp)) {
                         temp.delete()
-                        error("Selected file is too small to be a valid GGUF model")
+                        error("Selected file is not a valid GGUF model (missing GGUF header)")
                     }
                     if (dest.exists()) dest.delete()
                     if (!temp.renameTo(dest)) {
@@ -1490,29 +1622,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Strips displayed thinking block and sources footer when sending prior turns back to the model. */
-    private fun stripDisplayedThinking(text: String): String {
-        val withoutSources = text.substringBefore("\n\nSources:").trim()
-        val answerIdx = withoutSources.indexOf("\n\nAnswer:\n")
-        return if (answerIdx >= 0) {
-            withoutSources.substring(answerIdx + "\n\nAnswer:\n".length).trim()
-        } else {
-            withoutSources
-        }
-    }
+    private fun stripDisplayedThinking(text: String): String = MarkdownHelper.toPlainAnswer(text)
 
     /**
-     * Updates the visible bubble's TextView directly without forcing a full
-     * RecyclerView rebind/layout pass — zero flicker and zero scroll fighting.
+     * Updates the visible bubble directly (collapsible thinking card + Markdown)
+     * without forcing a full RecyclerView rebind/layout pass.
      */
     private fun updateStreamingBubbleInPlace(index: Int, text: String) {
         if (index !in messages.indices) return
         val shouldFollow = !binding.chatRecyclerView.canScrollVertically(1)
-        messages[index] = messages[index].copy(text = text)
+        val updated = messages[index].copy(text = text)
+        messages[index] = updated
         val holder = binding.chatRecyclerView.findViewHolderForAdapterPosition(index)
             as? ChatAdapter.MessageViewHolder
         if (holder != null) {
-            holder.binding.messageText.text = text
-            holder.binding.messageText.visibility = View.VISIBLE
+            adapter.bindThinkingAndText(holder, updated)
         } else {
             adapter.notifyItemChanged(index, ChatAdapter.PAYLOAD_TEXT)
         }
@@ -1551,7 +1675,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         tts?.stop()
         tts?.shutdown()
-        if (isFinishing) {
+        if (isFinishing && !JarvisForegroundService.isRunning()) {
             LocalOpenAiServer.stop()
             engine.release()
         }

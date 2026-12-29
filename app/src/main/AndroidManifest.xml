@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Install-time normal permission for setting alarms & timers from PicoClaw Hub. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Optional Always-On Jarvis + API Bridge foreground service & download notifications. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ package visibility so PicoClaw Hub can launch installed apps. -->
     <queries>
@@ -69,6 +73,11 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".JarvisForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

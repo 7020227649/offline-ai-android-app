@@ -17,6 +17,8 @@ class ChatAdapter(
         internal const val PAYLOAD_TEXT = "text"
     }
 
+    private val collapsedThinkingIds = mutableSetOf<String>()
+
     class MessageViewHolder(val binding: ItemMessageBinding) :
         RecyclerView.ViewHolder(binding.root)
 
@@ -32,7 +34,6 @@ class ChatAdapter(
     override fun onBindViewHolder(holder: MessageViewHolder, position: Int) {
         val msg = messages[position]
         val bubble = holder.binding.messageBubble
-        val tv = holder.binding.messageText
         val iv = holder.binding.messageImage
 
         if (!msg.imagePath.isNullOrBlank()) {
@@ -48,8 +49,7 @@ class ChatAdapter(
             iv.visibility = View.GONE
         }
 
-        tv.text = msg.text
-        tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        bindThinkingAndText(holder, msg)
 
         bubble.setBackgroundResource(
             if (msg.isUser) R.drawable.bg_bubble_user else R.drawable.bg_bubble_ai
@@ -58,6 +58,17 @@ class ChatAdapter(
         val lp = bubble.layoutParams as FrameLayout.LayoutParams
         lp.gravity = if (msg.isUser) Gravity.END else Gravity.START
         bubble.layoutParams = lp
+
+        holder.binding.thinkingCard.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                val target = messages[pos]
+                if (!collapsedThinkingIds.add(target.id)) {
+                    collapsedThinkingIds.remove(target.id)
+                }
+                bindThinkingAndText(holder, target)
+            }
+        }
 
         bubble.setOnLongClickListener {
             val pos = holder.bindingAdapterPosition
@@ -68,20 +79,53 @@ class ChatAdapter(
         }
     }
 
+    fun bindThinkingAndText(holder: MessageViewHolder, msg: ChatMessage) {
+        val tv = holder.binding.messageText
+        val iv = holder.binding.messageImage
+        val card = holder.binding.thinkingCard
+        val header = holder.binding.thinkingHeader
+        val body = holder.binding.thinkingBody
+
+        if (msg.isUser) {
+            card.visibility = View.GONE
+            tv.text = msg.text
+            tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            return
+        }
+
+        val split = MarkdownHelper.splitThinking(msg.text)
+        if (split.hasThinking) {
+            card.visibility = View.VISIBLE
+            val isCollapsed = msg.id in collapsedThinkingIds
+            header.text = when {
+                split.isStillThinking && isCollapsed -> "💭 Thinking…  (tap to show)"
+                split.isStillThinking -> "💭 Thinking…  (tap to hide)"
+                isCollapsed -> "💭 Thought process  (tap to show)"
+                else -> "💭 Thought process  (tap to hide)"
+            }
+            body.text = split.thinking
+            body.visibility = if (isCollapsed) View.GONE else View.VISIBLE
+
+            if (split.answer.isNotEmpty()) {
+                tv.text = MarkdownHelper.renderMarkdown(split.answer)
+                tv.visibility = View.VISIBLE
+            } else {
+                tv.visibility = View.GONE
+            }
+        } else {
+            card.visibility = View.GONE
+            tv.text = MarkdownHelper.renderMarkdown(msg.text)
+            tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+    }
+
     override fun onBindViewHolder(
         holder: MessageViewHolder,
         position: Int,
         payloads: MutableList<Any>
     ) {
         if (payloads.contains(PAYLOAD_TEXT)) {
-            val msg = messages[position]
-            holder.binding.messageText.text = msg.text
-            holder.binding.messageText.visibility =
-                if (msg.text.isEmpty() && holder.binding.messageImage.visibility == View.VISIBLE) {
-                    View.GONE
-                } else {
-                    View.VISIBLE
-                }
+            bindThinkingAndText(holder, messages[position])
         } else {
             super.onBindViewHolder(holder, position, payloads)
         }
@@ -104,10 +148,17 @@ class ChatAdapter(
         notifyItemChanged(index, PAYLOAD_TEXT)
     }
 
+    fun replaceAll(newMessages: List<ChatMessage>) {
+        messages.clear()
+        messages.addAll(newMessages)
+        notifyDataSetChanged()
+    }
+
     fun clear() {
         val size = messages.size
         if (size == 0) return
         messages.clear()
+        collapsedThinkingIds.clear()
         notifyItemRangeRemoved(0, size)
     }
 }

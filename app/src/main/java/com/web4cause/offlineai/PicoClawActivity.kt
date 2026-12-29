@@ -30,6 +30,7 @@ class PicoClawActivity : AppCompatActivity() {
         binding = ActivityPicoclawBinding.inflate(layoutInflater)
         setContentView(binding.root)
         settings = AppSettings(this)
+        JarvisLog.init(filesDir)
 
         PicoClawActions.registerTorchCallback(this)
         refreshStatus()
@@ -199,6 +200,13 @@ class PicoClawActivity : AppCompatActivity() {
             append("Ignores Xiaomi Dual App clones & other WhatsApps.\n")
             append("Wait before takeover: ${if (settings.jarvisDelaySeconds == 0) "Instant (0s)" else "${settings.jarvisDelaySeconds}s"}")
             append(" • Auto-pause: ${settings.jarvisPauseMinutes}m\n")
+            if (settings.jarvisScheduleEnabled) {
+                append(String.format("Active hours: %02d:00 → %02d:00\n", settings.jarvisScheduleStartHour, settings.jarvisScheduleEndHour))
+            }
+            val faqCount = JarvisStore.loadFaqs(filesDir).size
+            val blockedCount = JarvisStore.loadBlocklist(filesDir).size
+            append("Always-On: ${if (JarvisForegroundService.isRunning()) "ACTIVE ✓" else "OFF"}")
+            append(" • Custom FAQs: $faqCount • Blocked: $blockedCount\n")
             val pending = JarvisAutoReplyService.pendingCount()
             val paused = JarvisAutoReplyService.activePausedCount()
             if (pending > 0 || paused > 0) {
@@ -265,16 +273,66 @@ class PicoClawActivity : AppCompatActivity() {
                 text = label(selectedDelay)
             }
         }
+        val alwaysOnCb = android.widget.CheckBox(this).apply {
+            text = "Always-On Mode (keeps model & API alive in background)"
+            isChecked = settings.jarvisAlwaysOnEnabled
+        }
+        val scheduleCb = android.widget.CheckBox(this).apply {
+            text = "Only reply during scheduled hours"
+            isChecked = settings.jarvisScheduleEnabled
+        }
+        val scheduleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        val startHourInput = EditText(this).apply {
+            hint = "Start hr (0-23)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(settings.jarvisScheduleStartHour.toString())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val endHourInput = EditText(this).apply {
+            hint = "End hr (0-23)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(settings.jarvisScheduleEndHour.toString())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        scheduleRow.addView(startHourInput)
+        scheduleRow.addView(endHourInput)
+
+        val toolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        val editFaqBtn = android.widget.Button(this).apply {
+            text = "Edit Custom FAQs"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showCustomFaqsDialog() }
+        }
+        val blocklistBtn = android.widget.Button(this).apply {
+            text = "Blocked Contacts"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showBlocklistDialog() }
+        }
+        toolsRow.addView(editFaqBtn)
+        toolsRow.addView(blocklistBtn)
+
         box.addView(nameInput)
         box.addView(rulesInput)
         box.addView(targetBtn)
         box.addView(ignoreGroupsCb)
+        box.addView(alwaysOnCb)
+        box.addView(scheduleCb)
+        box.addView(scheduleRow)
         box.addView(delayLabel)
         box.addView(delayBtn)
+        box.addView(toolsRow)
 
         AlertDialog.Builder(this)
             .setTitle("Setup Jarvis Auto-Reply")
-            .setView(box)
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setNeutralButton("Business Info") { _, _ ->
                 AlertDialog.Builder(this)
                     .setTitle("Built-in Business Knowledge")
@@ -297,9 +355,107 @@ class PicoClawActivity : AppCompatActivity() {
                 }
                 settings.jarvisIgnoreGroups = ignoreGroupsCb.isChecked
                 settings.jarvisDelaySeconds = selectedDelay
+                settings.jarvisScheduleEnabled = scheduleCb.isChecked
+                settings.jarvisScheduleStartHour = startHourInput.text?.toString()?.toIntOrNull()?.coerceIn(0, 23) ?: 21
+                settings.jarvisScheduleEndHour = endHourInput.text?.toString()?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+                settings.jarvisAlwaysOnEnabled = alwaysOnCb.isChecked
+                if (alwaysOnCb.isChecked) {
+                    JarvisForegroundService.start(this).onFailure { err ->
+                        Toast.makeText(this, "Always-On error: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    JarvisForegroundService.stop(this)
+                }
                 refreshStatus()
                 Toast.makeText(this, "Saved Jarvis settings!", Toast.LENGTH_SHORT).show()
             }
+            .show()
+    }
+
+    private fun showCustomFaqsDialog() {
+        val faqs = JarvisStore.loadFaqs(filesDir)
+        val labels = mutableListOf("+ Add Custom FAQ")
+        faqs.forEach { f ->
+            labels.add("${f.keywords.joinToString(", ")} → ${f.answer.take(45)}")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Custom Business FAQs (${faqs.size})")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    val box = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(20), dp(12), dp(20), dp(6))
+                    }
+                    val kwInput = EditText(this).apply {
+                        hint = "Keywords (comma separated, e.g. discount, coupon)"
+                    }
+                    val ansInput = EditText(this).apply {
+                        hint = "Verified reply text (include URL if helpful)"
+                        minLines = 3
+                    }
+                    box.addView(kwInput)
+                    box.addView(ansInput)
+                    AlertDialog.Builder(this)
+                        .setTitle("Add FAQ")
+                        .setView(box)
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Save") { _, _ ->
+                            if (JarvisStore.addFaq(filesDir, kwInput.text?.toString().orEmpty(), ansInput.text?.toString().orEmpty())) {
+                                Toast.makeText(this, "FAQ saved! No rebuild needed.", Toast.LENGTH_SHORT).show()
+                                refreshStatus()
+                            } else {
+                                Toast.makeText(this, "Enter keywords and answer.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .show()
+                } else {
+                    val idx = which - 1
+                    val target = faqs[idx]
+                    AlertDialog.Builder(this)
+                        .setTitle(target.keywords.joinToString(", "))
+                        .setMessage(target.answer)
+                        .setNegativeButton("Close", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            faqs.removeAt(idx)
+                            JarvisStore.saveFaqs(filesDir, faqs)
+                            refreshStatus()
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showBlocklistDialog() {
+        val list = JarvisStore.loadBlocklist(filesDir)
+        val labels = mutableListOf("+ Block Contact / Number")
+        labels.addAll(list)
+        AlertDialog.Builder(this)
+            .setTitle("Never Auto-Reply To (${list.size})")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    promptSingleInput("Block Contact", "Name or phone digits (e.g. Mom, +919876)") { entry ->
+                        list.add(entry)
+                        JarvisStore.saveBlocklist(filesDir, list)
+                        refreshStatus()
+                        Toast.makeText(this, "Blocked \"$entry\" from Jarvis replies", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val idx = which - 1
+                    val name = list[idx]
+                    AlertDialog.Builder(this)
+                        .setTitle("Unblock \"$name\"?")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Unblock") { _, _ ->
+                            list.removeAt(idx)
+                            JarvisStore.saveBlocklist(filesDir, list)
+                            refreshStatus()
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 

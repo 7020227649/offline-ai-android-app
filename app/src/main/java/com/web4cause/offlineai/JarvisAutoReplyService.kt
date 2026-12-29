@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Process
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -89,6 +90,8 @@ class JarvisAutoReplyService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        JarvisLog.init(filesDir)
+        lastTopicBySender.putAll(JarvisStore.loadTopics(filesDir))
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -153,6 +156,21 @@ class JarvisAutoReplyService : NotificationListenerService() {
             ?: return
 
         val now = System.currentTimeMillis()
+
+        // Respect quiet hours / active schedule (e.g. only 21:00 -> 09:00)
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (!JarvisStore.isWithinSchedule(
+                settings.jarvisScheduleEnabled,
+                settings.jarvisScheduleStartHour,
+                settings.jarvisScheduleEndHour,
+                currentHour
+            )
+        ) {
+            return
+        }
+
+        // Respect VIP / family contact blocklist
+        if (JarvisStore.isBlocked(filesDir, sender)) return
 
         // Detect when the user themselves just replied from the notification shade.
         if (isLatestMessageFromSelf(extras)) {
@@ -293,6 +311,7 @@ class JarvisAutoReplyService : NotificationListenerService() {
                     recordConversationTurn(sender, combinedIncoming, replyText)
                     BusinessKnowledge.detectTopic(combinedIncoming)?.let { topic ->
                         lastTopicBySender[sender] = topic
+                        JarvisStore.saveTopic(filesDir, sender, topic)
                     }
                     JarvisLog.add(sender, combinedIncoming.replace('\n', ' '), replyText)
                 }
@@ -373,10 +392,12 @@ class JarvisAutoReplyService : NotificationListenerService() {
         customRules: String
     ): String {
         val previousTopic = lastTopicBySender[sender]
+        val customFaqs = JarvisStore.loadFaqs(filesDir)
         val businessContext = BusinessKnowledge.retrieveContext(
             incomingText,
             maxChunks = 3,
-            strictForGeneralChat = false
+            strictForGeneralChat = false,
+            customFaqs = customFaqs
         )
         val engine = EngineHolder.engine
         if (!engine.isModelLoaded()) {
@@ -385,7 +406,8 @@ class JarvisAutoReplyService : NotificationListenerService() {
                 assistantName = assistantName,
                 includeIntro = isFirstGreeting,
                 previousTopic = previousTopic,
-                isDelayedTakeover = isDelayedTakeover
+                isDelayedTakeover = isDelayedTakeover,
+                customFaqs = customFaqs
             )
         }
 
@@ -446,7 +468,8 @@ class JarvisAutoReplyService : NotificationListenerService() {
                 assistantName = assistantName,
                 includeIntro = isFirstGreeting,
                 previousTopic = previousTopic,
-                isDelayedTakeover = isDelayedTakeover
+                isDelayedTakeover = isDelayedTakeover,
+                customFaqs = customFaqs
             )
         }
     }

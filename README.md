@@ -11,6 +11,16 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.7.0`
+- **Collapsible Thinking Card + Markdown Rendering:** Live reasoning renders in a sleek collapsible `💭 Thinking` card (tap to hide/show), while replies render bold, italic, headings, bullets, inline code, and fenced code blocks.
+- **Multiple Chat Threads:** New **Chats** button with **+ New Chat**, live **Search**, **Switch**, **Rename**, and **Delete** (automatically migrates your previous chat).
+- **Auto-Speak Voice Mode (`TTS: ON/OFF`):** Reads final answers aloud automatically (stripping thinking traces & sources).
+- **KV-Cache Prefix Reuse (`offlineai_llama.cpp`):** Reuses matching prompt token prefixes between turns via `llama_memory_seq_rm` (with automatic fallback for hybrid/recurrent models) for much faster follow-up replies.
+- **Resumable Model Downloads & RAM Hints:** HTTP `Range` resume keeps `.part` files on network drops with a **Resume (%)** button, download progress notification, `GGUF` magic-header validation, and **`★ Best for phone`** RAM recommendations.
+- **Jarvis Pro Suite:** Optional **Always-On Foreground Service**, **Editable Custom Business FAQs** (no APK rebuild needed!), **Contact Blocklist**, **Scheduled Active Hours** (supports overnight windows like `21:00 → 09:00`), and persistent reply log & contact topics.
+- **Compressed PDF Reading (`FlateDecode`):** Pure-Kotlin `Inflater` stream decompression in `LocalRagEngine`.
+- **Automated JVM Unit Tests in CI:** Added `CoreLogicTest.kt` running in GitHub Actions (`gradle testDebugUnitTest`) before every APK build.
+
 ## What's New in `v2.6.5`
 - **Fixed dictionary-like replies on casual chat (`"hi"`, `"hello"`, etc.):** Previously `Web: ON` searched DuckDuckGo/Wikipedia on every message (so saying `"hi"` injected word etymology + `Sources:` into every model!). Now **Web: Auto** is the default (with one-time upgrade migration), and `SmartRouter.shouldSkipWebSearch()` blocks greetings, small talk, 1-word chat, and creative writing even when `Web: ON`.
 - **Visible AI Thinking by default (`Think: ON`):** Streams the model's reasoning live inside a clean `💭 Thinking:` block followed by `Answer:` across all models (with one-time migration and a `448`-token floor). Prior thinking traces & `Sources:` footers are automatically stripped from multi-turn LLM context so conversations stay fast and natural.
