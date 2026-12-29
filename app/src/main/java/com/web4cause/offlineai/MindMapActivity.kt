@@ -166,6 +166,7 @@ class MindMapActivity : AppCompatActivity() {
                 ""
             }
 
+            if (isFinishing || isDestroyed) return@launch
             binding.mapStatusText.text = "Generating mind map…"
             val prompt = MindMapParser.buildGenerationPrompt(topic, webContext)
             val result = withContext(Dispatchers.IO) {
@@ -176,6 +177,7 @@ class MindMapActivity : AppCompatActivity() {
                     buffer.append(chunk)
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
 
             result.onSuccess {
                 val root = MindMapParser.parseFromAiOutput(buffer.toString(), topic)
@@ -216,6 +218,7 @@ class MindMapActivity : AppCompatActivity() {
                     buffer.append(chunk)
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
 
             result.onSuccess {
                 val items = MindMapParser.parseFlatBullets(buffer.toString(), maxItems = 5)
@@ -250,12 +253,14 @@ class MindMapActivity : AppCompatActivity() {
         return path.joinToString(" > ")
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun promptAddChild() {
         val doc = currentDoc ?: return
         val parent = selectedNode() ?: return
         val input = EditText(this).apply {
             hint = "New branch name"
-            setPadding(48, 32, 48, 24)
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
         AlertDialog.Builder(this)
             .setTitle("Add child to \"${parent.label}\"")
@@ -280,7 +285,7 @@ class MindMapActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             setText(node.label)
             setSelection(node.label.length)
-            setPadding(48, 32, 48, 24)
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
         AlertDialog.Builder(this)
             .setTitle("Rename node")
@@ -350,12 +355,16 @@ class MindMapActivity : AppCompatActivity() {
                 if (which == 0) {
                     shareAsPng(doc)
                 } else {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, doc.title)
-                        putExtra(Intent.EXTRA_TEXT, "${doc.title}\n\n${doc.root.toOutlineText()}")
+                    runCatching {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, doc.title)
+                            putExtra(Intent.EXTRA_TEXT, "${doc.title}\n\n${doc.root.toOutlineText()}")
+                        }
+                        startActivity(Intent.createChooser(shareIntent, "Share Mind Map Outline"))
+                    }.onFailure { err ->
+                        Toast.makeText(this, "Could not share outline: ${err.message}", Toast.LENGTH_SHORT).show()
                     }
-                    startActivity(Intent.createChooser(shareIntent, "Share Mind Map Outline"))
                 }
             }
             .show()
@@ -379,27 +388,34 @@ class MindMapActivity : AppCompatActivity() {
                     out
                 }.getOrNull()
             }
+            if (isFinishing || isDestroyed) return@launch
             if (file == null) {
                 Toast.makeText(this@MindMapActivity, "Failed to export PNG.", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            val uri = FileProvider.getUriForFile(
-                this@MindMapActivity,
-                "${packageName}.fileprovider",
-                file
-            )
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, doc.title)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching {
+                val uri = FileProvider.getUriForFile(
+                    this@MindMapActivity,
+                    "${packageName}.fileprovider",
+                    file
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, doc.title)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Share Mind Map PNG"))
+            }.onFailure { err ->
+                Toast.makeText(this@MindMapActivity, "Could not share PNG: ${err.message}", Toast.LENGTH_SHORT).show()
             }
-            startActivity(Intent.createChooser(intent, "Share Mind Map PNG"))
         }
     }
 
     override fun onDestroy() {
-        engine.stopGeneration()
+        if (isWorking) {
+            engine.stopGeneration()
+        }
         super.onDestroy()
     }
 }

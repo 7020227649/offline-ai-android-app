@@ -4,12 +4,19 @@ By **web4cause.com**
 
 A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting **Android 10+ (API 29+)** powered by **`llama.cpp`** — engineered for older and budget phones with **zero lag and zero animation glitches**.
 
-## What's New in `v2.1.0`
-- **Zero-jank in-place token streaming:** Updates the visible bubble `TextView` directly instead of rebinding RecyclerView every chunk, and only auto-scrolls if you're at the bottom (never fights you when reading up).
-- **Upgraded `llama.cpp` sampler chain:** `top_k(40) → top_p(0.9) → min_p(0.05) → penalties(1.12, last_n=64) → temp → random seed` — eliminates repetitive loops and makes **Retry** produce genuinely fresh answers!
-- **Live `tok/s` speed meter:** Shows generation speed right in the status bar after every reply so you can benchmark the 10 models on your phone.
-- **DeepSeek-R1 `<think>` block formatting:** Cleanly formats reasoning blocks into readable `Thinking:` / `Answer:` sections.
-- **Tappable quick-starter prompts** on empty chats + safe share-sheet error handling across Android 10 ROMs.
+## Features (`v2.6.3`)
+- **19 Verified Offline GGUF Models (`<= 2.5 GB`)** including **Google Gemma 3 (270M, 1B, 4B)** and **Gemma 2 (2B)**, Qwen 2.5, Llama 3.2, SmolLM2, DeepSeek-R1, Granite, and Phi-3.5 — plus **live Hugging Face GGUF search** (no app updates needed).
+- **Zero-jank streaming chat:** In-place ViewHolder updates, Stop button, multi-turn memory, `tok/s` meter, `<think>` formatting, Voice input + TTS, and empty default system prompt.
+- **Docs, Media & Creation:** Offline ML Kit OCR (EXIF-aware) for images, `.docx`/`.xlsx`/`.pdf`/`.txt`/`.md`/`.csv` BM25 RAG & `.docx`/`.xlsx` export, interactive Mind Map Studio (PNG/outline export), PPT Studio (`.pptx` export), and DuckDuckGo/Wikipedia web grounding.
+- **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
+- **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**.
+
+## Bug Fixes in `v2.6.3`
+- Fixed unclosed `<think>` chain-of-thought leak, ongoing-call triggers, premature greeted/cooldown state, and unbounded caches in `JarvisAutoReplyService`.
+- Added `<end_of_turn>`, `<|end_of_turn|>`, and `<|end|>` stop markers in `offlineai_llama.cpp` for Gemma 2/3 & Phi-3.5.
+- Fixed chunked HTTP bodies, SSE error reporting, thread synchronization, and JSON escaping in `LocalOpenAiServer`.
+- Fixed word-boundary & strict domain gating in `BusinessKnowledge` and `SmartRouter` (stops unrelated chat prompts from triggering false business context, web searches, or math parsing).
+- Added EXIF orientation correction in `ImageAttachmentHelper`, XML tag-boundary fixes + zip-bomb cap in `OfficeFileUtils`, 10 MB file cap + lifecycle/UI-race/thread fixes in `MainActivity`, block-aligned DuckDuckGo scraping + `Content-Type` guard in `WebSearchClient`, TorchCallback + timer shorthand (`s`/`m`/`h`) in `PicoClawActions`, exact `ComponentName` notification-access check in `PicoClawActivity`, and safe atomic storage writes.
 
 ## Build APK
 Push to `main` — GitHub Actions builds and uploads **`Offline-Ai-release-apk`** (`app-release.apk`).

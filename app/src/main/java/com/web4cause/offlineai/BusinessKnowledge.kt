@@ -13,40 +13,56 @@ import java.util.Locale
 object BusinessKnowledge {
 
     private data class KnowledgeChunk(
-        val keywords: List<String>,
+        val strongKeywords: List<String>,
+        val sectorKeywords: List<String>,
         val text: String
-    )
+    ) {
+        val strongRegexes: List<Regex> = strongKeywords.map { kwToRegex(it) }
+        val sectorRegexes: List<Regex> = sectorKeywords.map { kwToRegex(it) }
+    }
+
+    private fun kwToRegex(keyword: String): Regex {
+        val escaped = Regex.escape(keyword)
+        return Regex("""\b$escaped\b""", RegexOption.IGNORE_CASE)
+    }
 
     private val chunks = listOf(
         KnowledgeChunk(
-            keywords = listOf("sagar", "deshmukh", "founder", "owner", "who are you", "about"),
+            strongKeywords = listOf("sagar deshmukh", "sagar", "deshmukh", "web4cause", "globalsocialworkjobs", "global social work jobs"),
+            sectorKeywords = listOf("founder", "owner", "who are you"),
             text = "Founder: Sagar Deshmukh (MSW — Master of Social Work). He runs two platforms dedicated to the social sector: " +
                 "Web4Cause (https://web4cause.com/) for NGO websites, SEO & donation systems, and " +
                 "Global Social Work Jobs (https://globalsocialworkjobs.com/) for verified NGO, CSR, MSW & BSW jobs."
         ),
         KnowledgeChunk(
-            keywords = listOf("web4cause", "website", "web", "ngo site", "development", "design", "section 8", "trust", "charity", "nonprofit"),
+            strongKeywords = listOf("web4cause", "ngo site", "ngo website", "section 8", "12a", "80g", "darpan"),
+            sectorKeywords = listOf("website", "charity", "nonprofit", "non-profit", "ngo", "trust", "foundation", "web development"),
             text = "Web4Cause (https://web4cause.com/) is a specialized digital agency exclusively for NGOs, nonprofits, charitable trusts, foundations, Section 8 companies, and CSR initiatives. " +
                 "Built by a social worker (MSW), it creates fast, mobile/4G-friendly websites with statutory NGO compliance (12A/80G displays, NITI Aayog Darpan ID, transparency disclosures), donor-trust design, and impact story showcases."
         ),
         KnowledgeChunk(
-            keywords = listOf("seo", "google", "rank", "traffic", "visibility", "search", "web4cause"),
+            strongKeywords = listOf("ngo seo", "web4cause seo"),
+            sectorKeywords = listOf("seo", "google rank", "organic traffic", "donor visibility"),
             text = "Web4Cause NGO SEO Services: Specialized Search Engine Optimization helping trusts, charities, and social enterprises rank organically on Google for cause-related keywords and get sustainable donor/grant visibility without heavy ad spend."
         ),
         KnowledgeChunk(
-            keywords = listOf("donation", "donate", "payment", "razorpay", "upi", "80g", "10bd", "receipt", "volunteer", "dpdp", "privacy"),
+            strongKeywords = listOf("80g", "10bd", "dpdp", "ngo donation"),
+            sectorKeywords = listOf("donation", "donate", "razorpay", "upi", "receipt", "volunteer", "payment gateway"),
             text = "Web4Cause Donation & Impact Tools: On-site payment gateway setup (like Razorpay UPI checkout) for local and international donations, automated instant 80G PDF tax receipts, Form 10BD data pipelines, volunteer registration systems, campaign landing pages, and DPDP Act privacy-safe beneficiary/field data handling."
         ),
         KnowledgeChunk(
-            keywords = listOf("globalsocialworkjobs", "job", "jobs", "vacancy", "vacancies", "career", "hiring", "work", "salary", "apply", "msw", "bsw", "rsw", "mph", "psychology", "rural"),
+            strongKeywords = listOf("globalsocialworkjobs", "global social work", "msw", "bsw", "rsw", "mph", "ngo jobs", "csr jobs"),
+            sectorKeywords = listOf("job", "jobs", "vacancy", "vacancies", "hiring", "social work", "psychology", "rural management", "public health"),
             text = "Global Social Work Jobs (https://globalsocialworkjobs.com/) is a dedicated nonprofit job portal connecting MSW, BSW, RSW, Psychology, Public Health (MPH), Rural Management, and Development Studies candidates with verified NGOs, CSR foundations, charitable hospitals, and development organizations."
         ),
         KnowledgeChunk(
-            keywords = listOf("internship", "fresher", "fellowship", "remote", "wfh", "hospital", "clinical", "fieldwork", "volunteer", "global", "india"),
+            strongKeywords = listOf("hospital social work", "clinical social work", "bsw internship", "msw internship", "fieldwork"),
+            sectorKeywords = listOf("internship", "fresher", "fellowship", "wfh", "ngo internship", "ngo vacancy"),
             text = "Opportunity types on Global Social Work Jobs: Full-time salaried NGO & CSR vacancies, hospital & clinical social work, fresher entry-level jobs, BSW/MSW student fieldwork internships, fellowships, remote (WFH), and international social-sector roles across India & worldwide."
         ),
         KnowledgeChunk(
-            keywords = listOf("how to register", "register", "signup", "sign up", "create account", "post job", "post a job", "publish", "employer signup", "ngo signup", "guide", "steps", "onboarding", "login"),
+            strongKeywords = listOf("employer signup", "ngo signup", "post a job", "post job", "ngo register"),
+            sectorKeywords = listOf("how to register", "register", "signup", "sign up", "create account", "onboarding", "publish job", "employer account"),
             text = "Step-by-step: How an NGO/Employer registers to post jobs on Global Social Work Jobs:\n" +
                 "1. Open https://globalsocialworkjobs.com/ and tap Sign up (email/password or 1-click Google/LinkedIn).\n" +
                 "2. Select the NGO / Employer account (for NGOs, trusts, foundations, societies, Section 8 companies & CSR).\n" +
@@ -55,34 +71,54 @@ object BusinessKnowledge {
                 "5. Listings sync automatically to Google Search & Google Jobs and are shared on the WhatsApp/Telegram channels."
         ),
         KnowledgeChunk(
-            keywords = listOf("plan", "pricing", "pro", "super", "spotlight", "active candidate", "overage", "limit", "monthly", "razorpay", "upi"),
+            strongKeywords = listOf("active candidate", "1-day spotlight", "globalsocialworkjobs pricing"),
+            sectorKeywords = listOf("pricing", "price", "plan", "plans", "spotlight", "overage", "razorpay", "pro plan", "super plan"),
             text = "Exact Pricing on Global Social Work Jobs (https://globalsocialworkjobs.com/pricing):\n" +
                 "• For Job Seekers: Free Forever (₹0) — unlimited applications, 1 PDF resume (max 2 MB), 7-stage tracker. Optional boosts: 1-Day Spotlight (₹19/24h), Active Candidate (₹199/mo).\n" +
                 "• For NGOs/Employers: Completely FREE till 31st March 2027! Standard free tier gives 5 jobs + 2 NGO internships/month (resets 1st of month). Pro (15 jobs + 10 internships/mo), Super (50 jobs + 50 internships/mo), extra jobs ₹29/₹19/₹9 via Razorpay."
         ),
         KnowledgeChunk(
-            keywords = listOf("free", "price", "cost", "fee", "charge", "scam", "fake", "deposit", "employer", "ngo post", "2027", "march"),
+            strongKeywords = listOf("ngo post", "security deposit", "placement fee", "31st march 2027"),
+            sectorKeywords = listOf("free", "cost", "fee", "charge", "scam", "fake", "employer"),
             text = "Pricing & Safety on Global Social Work Jobs: 100% FREE for job seekers — browsing, applying, and resume vault cost nothing. Strict anti-scam policy: zero placement or security-deposit fees. " +
                 "Special offer for NGOs & employers: Posting unlimited NGO/CSR jobs on Google Search & Google Jobs is completely FREE till 31st March 2027 (normally approved employers get up to 5 active free vacancies). Register at https://globalsocialworkjobs.com/"
         ),
         KnowledgeChunk(
-            keywords = listOf("tool", "resume", "ats", "alert", "channel", "whatsapp", "telegram", "verified", "organization", "sevalaya", "sneha", "child help"),
+            strongKeywords = listOf("sevalaya", "sneha", "child help foundation", "vipla foundation", "bright future india", "civilian welfare", "renukiran", "utkarsh global"),
+            sectorKeywords = listOf("resume", "ats", "job alert", "whatsapp channel", "telegram channel", "verified organization"),
             text = "Global Social Work Jobs Tools & Alerts: Free resume compression, ATS keyword checker, and salary benchmark estimator. Instant MSW/BSW/NGO job alerts via the official WhatsApp & Telegram channels. " +
                 "Verified hiring employers include Sevalaya, Child Help Foundation, Vipla Foundation, Bright Future India, Civilian Welfare Foundation (CWF), Renukiran Welfare Foundation, SNEHA, and Utkarsh Global Foundation."
         )
     )
 
     fun isBusinessQuery(text: String): Boolean {
-        val lower = text.lowercase(Locale.US)
-        return chunks.any { chunk -> chunk.keywords.any { kw -> lower.contains(kw) } }
+        return retrieveContext(text, maxChunks = 1, strictForGeneralChat = true).isNotEmpty()
     }
 
-    /** Returns concise grounded facts matching [query] (max [maxChunks] chunks). */
-    fun retrieveContext(query: String, maxChunks: Int = 3): String {
-        val lower = query.lowercase(Locale.US)
+    /**
+     * Returns concise grounded facts matching [query] (max [maxChunks] chunks).
+     * When [strictForGeneralChat] is true (normal Offline Ai chat), requires either a
+     * brand/domain-specific keyword OR at least 2 distinct sector keyword hits so
+     * unrelated prompts ("capital of India", "Python framework") never get polluted.
+     */
+    fun retrieveContext(
+        query: String,
+        maxChunks: Int = 3,
+        strictForGeneralChat: Boolean = true
+    ): String {
+        val text = query.trim()
+        if (text.isEmpty()) return ""
+
         val scored = chunks.mapNotNull { chunk ->
-            val hits = chunk.keywords.count { kw -> lower.contains(kw) }
-            if (hits > 0) chunk to hits else null
+            val strongHits = chunk.strongRegexes.count { it.containsMatchIn(text) }
+            val sectorHits = chunk.sectorRegexes.count { it.containsMatchIn(text) }
+            val totalScore = strongHits * 3 + sectorHits
+            val passes = if (strictForGeneralChat) {
+                strongHits >= 1 || sectorHits >= 2
+            } else {
+                totalScore >= 1
+            }
+            if (passes) chunk to totalScore else null
         }.sortedByDescending { it.second }.take(maxChunks)
 
         if (scored.isEmpty()) return ""
@@ -99,27 +135,26 @@ object BusinessKnowledge {
         val lower = query.lowercase(Locale.US)
         val intro = if (includeIntro) "Hi! I'm $assistantName, Sagar Deshmukh's assistant. " else ""
         return when {
+            lower.contains("pricing") || lower.contains("price") || lower.contains("cost") ||
+                lower.contains("how much") || lower.contains("plan") || lower.contains("boost") ||
+                lower.contains("spotlight") || lower.contains("active candidate") ->
+                "${intro}Pricing at https://globalsocialworkjobs.com/pricing:\n" +
+                    "• Job seekers: ₹0 Free Forever (optional ₹19 1-Day Spotlight or ₹199/mo Active Candidate)\n" +
+                    "• NGOs/Employers: FREE till 31st March 2027 (standard free plan: 5 jobs + 2 internships/mo)."
+
             lower.contains("register") || lower.contains("sign up") || lower.contains("signup") ||
                 lower.contains("create account") || lower.contains("how to post") ||
-                (lower.contains("post") && lower.contains("job")) ->
+                (lower.contains("post") && lower.contains("job")) || lower.contains("employer") ||
+                lower.contains("hiring") ->
                 "${intro}Here's how an NGO can register & post jobs FREE at https://globalsocialworkjobs.com/:\n" +
                     "1) Tap Sign up (email or Google/LinkedIn)\n" +
                     "2) Choose NGO / Employer & complete org profile for verification\n" +
                     "3) Open your ATS Dashboard → Post a Job / Internship\n" +
                     "It syncs to Google Jobs & our WhatsApp/Telegram channels! (Completely FREE till 31st March 2027.)"
 
-            lower.contains("pricing") || lower.contains("plan") || lower.contains("boost") ||
-                lower.contains("spotlight") || lower.contains("active candidate") ->
-                "${intro}Pricing at https://globalsocialworkjobs.com/pricing:\n" +
-                    "• Job seekers: ₹0 Free Forever (optional ₹19 1-Day Spotlight or ₹199/mo Active Candidate)\n" +
-                    "• NGOs/Employers: FREE till 31st March 2027 (standard free plan: 5 jobs + 2 internships/mo)."
-
             lower.contains("web4cause") || lower.contains("website") || lower.contains("seo") ||
                 lower.contains("80g") || lower.contains("razorpay") || lower.contains("donation") ->
                 "${intro}Web4Cause (https://web4cause.com/) builds fast NGO/nonprofit websites with 12A/80G compliance, Darpan ID displays, NGO SEO, Razorpay UPI donations, and instant 80G receipts. Share your NGO details and Sagar will reply shortly!"
-
-            lower.contains("post job") || lower.contains("employer") || lower.contains("hiring") ->
-                "${intro}NGOs & CSR teams can post unlimited verified jobs FREE till 31st March 2027 (indexed on Google Search & Google Jobs) at https://globalsocialworkjobs.com/"
 
             lower.contains("job") || lower.contains("vacancy") || lower.contains("internship") ||
                 lower.contains("msw") || lower.contains("bsw") || lower.contains("fresher") ||

@@ -125,6 +125,7 @@ class PresentationActivity : AppCompatActivity() {
                 ""
             }
 
+            if (isFinishing || isDestroyed) return@launch
             binding.pptStatusText.text = "Generating $selectedSlideCount-slide deck…"
             val prompt = PptParser.buildPrompt(topic, selectedSlideCount, webContext)
             val result = withContext(Dispatchers.IO) {
@@ -135,6 +136,7 @@ class PresentationActivity : AppCompatActivity() {
                     buffer.append(chunk)
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
 
             result.onSuccess {
                 slides.clear()
@@ -183,11 +185,13 @@ class PresentationActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun showEditDeckTitleDialog() {
         val input = EditText(this).apply {
             setText(deckTitle)
             setSelection(deckTitle.length)
-            setPadding(48, 32, 48, 24)
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
         AlertDialog.Builder(this)
             .setTitle("Edit Deck Title")
@@ -208,7 +212,7 @@ class PresentationActivity : AppCompatActivity() {
         val slide = slides.getOrNull(index) ?: return
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setPadding(dp(20), dp(12), dp(20), dp(6))
         }
         val titleInput = EditText(this).apply {
             hint = "Slide title"
@@ -269,21 +273,26 @@ class PresentationActivity : AppCompatActivity() {
                 }
             }
 
+            if (isFinishing || isDestroyed) return@launch
             setWorking(false)
             result.onSuccess { file ->
                 binding.pptStatusText.text = "Exported ${file.name} (${slides.size + 1} slides)"
-                val uri = FileProvider.getUriForFile(
-                    this@PresentationActivity,
-                    "${packageName}.fileprovider",
-                    file
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, deckTitle)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching {
+                    val uri = FileProvider.getUriForFile(
+                        this@PresentationActivity,
+                        "${packageName}.fileprovider",
+                        file
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, deckTitle)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Share / Open PPTX"))
+                }.onFailure { err ->
+                    Toast.makeText(this@PresentationActivity, "Could not share PPTX: ${err.message}", Toast.LENGTH_SHORT).show()
                 }
-                startActivity(Intent.createChooser(shareIntent, "Share / Open PPTX"))
             }.onFailure { err ->
                 binding.pptStatusText.text = "Export failed: ${err.message}"
             }
@@ -291,7 +300,9 @@ class PresentationActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        engine.stopGeneration()
+        if (isWorking) {
+            engine.stopGeneration()
+        }
         super.onDestroy()
     }
 }

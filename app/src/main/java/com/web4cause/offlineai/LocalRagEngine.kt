@@ -125,10 +125,12 @@ object LocalRagEngine {
         val nDocs = allChunks.size.toDouble()
         val avgLen = allChunks.map { it.tokens.size }.average().coerceAtLeast(1.0)
 
-        // Document frequency per query term
+        // Document frequency per query term (use Sets for fast membership checks)
+        val uniqueQueryTokens = queryTokens.toSet()
+        val chunkTokenSets = allChunks.map { it.tokens.toSet() }
         val dfMap = HashMap<String, Int>()
-        for (qt in queryTokens.toSet()) {
-            dfMap[qt] = allChunks.count { qt in it.tokens }
+        for (qt in uniqueQueryTokens) {
+            dfMap[qt] = chunkTokenSets.count { qt in it }
         }
 
         val k1 = 1.5
@@ -139,7 +141,7 @@ object LocalRagEngine {
             for (t in chunk.tokens) tfMap[t] = (tfMap[t] ?: 0) + 1
 
             var score = 0.0
-            for (qt in queryTokens.toSet()) {
+            for (qt in uniqueQueryTokens) {
                 val tf = tfMap[qt]?.toDouble() ?: continue
                 val df = dfMap[qt]?.toDouble() ?: 0.0
                 val idf = ln(1.0 + (nDocs - df + 0.5) / (df + 0.5))
@@ -219,8 +221,10 @@ object LocalRagEngine {
             val file = File(filesDir, STORE_FILE)
             val temp = File(filesDir, "$STORE_FILE.tmp")
             temp.writeText(arr.toString(), Charsets.UTF_8)
-            if (file.exists()) file.delete()
-            temp.renameTo(file)
+            if (!temp.renameTo(file)) {
+                if (file.exists()) file.delete()
+                temp.renameTo(file)
+            }
         }
     }
 }

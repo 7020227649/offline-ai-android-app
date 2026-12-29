@@ -20,6 +20,10 @@ object WebSearchClient {
     private const val TIMEOUT_MS = 10_000
     private const val MAX_PAGE_EXCERPT_CHARS = 850
 
+    private val RESULT_BLOCK_REGEX = Regex(
+        """class="result__body"[^>]*>(.*?)</div>\s*</div>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
     private val RESULT_LINK_REGEX = Regex(
         """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -62,6 +66,22 @@ object WebSearchClient {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val html = fetchText("https://html.duckduckgo.com/html/?q=$encoded")
         if (html.isBlank()) return emptyList()
+
+        // Pair link + snippet per result__body block so missing snippets never misalign results.
+        val blockResults = RESULT_BLOCK_REGEX.findAll(html).mapNotNull { block ->
+            val body = block.groupValues[1]
+            val link = RESULT_LINK_REGEX.find(body) ?: return@mapNotNull null
+            val url = cleanDdgUrl(link.groupValues[1])
+            val title = stripHtml(link.groupValues[2])
+            val snippet = RESULT_SNIPPET_REGEX.find(body)?.let { stripHtml(it.groupValues[1]) }.orEmpty()
+            if (title.isNotBlank() && (snippet.isNotBlank() || url.isNotBlank())) {
+                WebSearchResult(title = title.take(100), snippet = snippet.take(240), url = url)
+            } else {
+                null
+            }
+        }.take(MAX_RESULTS).toList()
+
+        if (blockResults.isNotEmpty()) return blockResults
 
         val links = RESULT_LINK_REGEX.findAll(html).toList()
         val snippets = RESULT_SNIPPET_REGEX.findAll(html).toList()
@@ -118,12 +138,18 @@ object WebSearchClient {
             instanceFollowRedirects = true
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("User-Agent", "OfflineAi/1.5 (web4cause.com)")
+            setRequestProperty("User-Agent", "OfflineAi/2.6 (web4cause.com)")
             setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         }
         return try {
             conn.connect()
-            if (conn.responseCode !in 200..299) {
+            val ctype = conn.contentType?.lowercase().orEmpty()
+            val isTextLike = ctype.isEmpty() ||
+                ctype.contains("text/") ||
+                ctype.contains("json") ||
+                ctype.contains("xml") ||
+                ctype.contains("xhtml")
+            if (conn.responseCode !in 200..299 || !isTextLike) {
                 ""
             } else {
                 conn.inputStream.use { input ->

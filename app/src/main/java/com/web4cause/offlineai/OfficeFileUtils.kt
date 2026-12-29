@@ -16,12 +16,12 @@ object OfficeFileUtils {
 
     private val XML_TAG_REGEX = Regex("<[^>]+>")
     private val DOCX_PARAGRAPH_END_REGEX = Regex("</w:p>", RegexOption.IGNORE_CASE)
-    private val DOCX_TEXT_REGEX = Regex("""<w:t[^>]*>(.*?)</w:t>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val XLSX_SI_REGEX = Regex("""<si[^>]*>(.*?)</si>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val XLSX_T_REGEX = Regex("""<t[^>]*>(.*?)</t>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val XLSX_ROW_REGEX = Regex("""<row[^>]*>(.*?)</row>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val DOCX_TEXT_REGEX = Regex("""<w:t(?:\s[^>]*)?>(.*?)</w:t>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_SI_REGEX = Regex("""<si(?:\s[^>]*)?>(.*?)</si>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_T_REGEX = Regex("""<t(?:\s[^>]*)?>(.*?)</t>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_ROW_REGEX = Regex("""<row(?:\s[^>]*)?>(.*?)</row>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val XLSX_CELL_REGEX = Regex("""<c\b([^>]*)>(.*?)</c>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val XLSX_VAL_REGEX = Regex("""<v[^>]*>(.*?)</v>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_VAL_REGEX = Regex("""<v(?:\s[^>]*)?>(.*?)</v>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val XLSX_REF_ATTR_REGEX = Regex("""\br="([A-Z]+)\d+"""")
     private val XLSX_TYPE_ATTR_REGEX = Regex("""\bt="([^"]+)"""")
     private val NUMERIC_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
@@ -280,13 +280,20 @@ object OfficeFileUtils {
 
     // ---------- HELPERS ----------
 
-    private fun unzipEntries(bytes: ByteArray, wanted: Set<String>): Map<String, String> {
+    private fun unzipEntries(bytes: ByteArray, wanted: Set<String>, maxEntryBytes: Int = 5 * 1024 * 1024): Map<String, String> {
         val result = mutableMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 if (entry.name in wanted) {
-                    result[entry.name] = zis.bufferedReader(Charsets.UTF_8).readText()
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (out.size() < maxEntryBytes) {
+                        val r = zis.read(buf, 0, minOf(buf.size, maxEntryBytes - out.size()))
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                    }
+                    result[entry.name] = out.toString("UTF-8")
                 }
                 zis.closeEntry()
                 if (result.size == wanted.size) break

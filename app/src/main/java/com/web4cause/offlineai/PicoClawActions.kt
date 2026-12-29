@@ -23,19 +23,50 @@ import java.util.Locale
  */
 object PicoClawActions {
 
+    @Volatile
     private var torchOn = false
+    @Volatile
+    private var backCameraId: String? = null
+    @Volatile
+    private var torchCallbackRegistered = false
 
     fun isTorchOn(): Boolean = torchOn
 
-    fun toggleFlashlight(context: Context, forceState: Boolean? = null): Result<Boolean> = runCatching {
-        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val cameraId = cm.cameraIdList.firstOrNull { id ->
+    fun registerTorchCallback(context: Context) {
+        if (torchCallbackRegistered) return
+        synchronized(this) {
+            if (torchCallbackRegistered) return
+            runCatching {
+                val cm = context.applicationContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                val targetId = findTorchCameraId(cm)
+                backCameraId = targetId
+                cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                        if (backCameraId == null || cameraId == backCameraId) {
+                            torchOn = enabled
+                        }
+                    }
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+                torchCallbackRegistered = true
+            }
+        }
+    }
+
+    private fun findTorchCameraId(cm: CameraManager): String? {
+        return cm.cameraIdList.firstOrNull { id ->
             val chars = cm.getCameraCharacteristics(id)
             chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                 chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         } ?: cm.cameraIdList.firstOrNull { id ->
             cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        } ?: error("No flashlight available on this device")
+        }
+    }
+
+    fun toggleFlashlight(context: Context, forceState: Boolean? = null): Result<Boolean> = runCatching {
+        registerTorchCallback(context)
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val cameraId = backCameraId ?: findTorchCameraId(cm)?.also { backCameraId = it }
+            ?: error("No flashlight available on this device")
 
         val next = forceState ?: !torchOn
         cm.setTorchMode(cameraId, next)
@@ -157,7 +188,9 @@ object PicoClawActions {
     }
 
     fun getDeviceStatusSummary(context: Context): String {
-        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryIntent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
@@ -170,8 +203,9 @@ object PicoClawActions {
         val availRam = ModelCatalog.formatBytes(memInfo.availMem)
         val totalRam = ModelCatalog.formatBytes(memInfo.totalMem)
 
-        val stat = StatFs(Environment.getDataDirectory().path)
-        val freeStorage = ModelCatalog.formatBytes(stat.availableBytes)
+        val freeStorage = runCatching {
+            ModelCatalog.formatBytes(StatFs(Environment.getDataDirectory().path).availableBytes)
+        }.getOrDefault("N/A")
 
         return buildString {
             append("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
@@ -228,12 +262,16 @@ object PicoClawActions {
                     var h = match.groupValues[1].toIntOrNull() ?: 7
                     val m = match.groupValues[2].toIntOrNull() ?: 0
                     val ampm = match.groupValues[3].lowercase(Locale.US)
-                    if (ampm == "pm" && h < 12) h += 12
-                    if (ampm == "am" && h == 12) h = 0
-                    setAlarm(context, h, m).fold(
-                        onSuccess = { String.format(Locale.US, "Alarm set for %02d:%02d.", h, m) },
-                        onFailure = { "Could not set alarm: ${it.message}" }
-                    )
+                    if (m !in 0..59 || (ampm.isNotEmpty() && h !in 1..12) || (ampm.isEmpty() && h !in 0..23)) {
+                        "Invalid alarm time. Try e.g. \"alarm 7:30 am\" or \"alarm 18:45\"."
+                    } else {
+                        if (ampm == "pm" && h < 12) h += 12
+                        if (ampm == "am" && h == 12) h = 0
+                        setAlarm(context, h, m).fold(
+                            onSuccess = { String.format(Locale.US, "Alarm set for %02d:%02d.", h, m) },
+                            onFailure = { "Could not set alarm: ${it.message}" }
+                        )
+                    }
                 } else {
                     setAlarm(context, 7, 0).fold(
                         onSuccess = { "Opened alarm dialog (7:00 AM)." },
@@ -242,12 +280,12 @@ object PicoClawActions {
                 }
             }
             lower.contains("timer") -> {
-                val match = Regex("""(\d+)\s*(sec|second|min|minute|hr|hour)?""", RegexOption.IGNORE_CASE).find(lower)
+                val match = Regex("""(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?\b""", RegexOption.IGNORE_CASE).find(lower)
                 val amount = match?.groupValues?.get(1)?.toIntOrNull() ?: 5
                 val unit = match?.groupValues?.get(2)?.lowercase(Locale.US).orEmpty()
                 val secs = when {
-                    unit.startsWith("sec") -> amount
-                    unit.startsWith("hr") || unit.startsWith("hour") -> amount * 3600
+                    unit.startsWith("s") -> amount
+                    unit.startsWith("h") -> amount * 3600
                     else -> amount * 60
                 }
                 setTimer(context, secs).fold(

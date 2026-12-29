@@ -37,13 +37,12 @@ object SmartRouter {
         """^(?:sqrt\(|[0-9+\-*/%^().\s×÷])+$""",
         RegexOption.IGNORE_CASE
     )
-    private val REALTIME_KEYWORDS = listOf(
-        "latest", "news", "weather", "price", "score", "today", "current",
-        "currently", "who is", "right now", "live", "2025", "2026", "2027",
-        "release date", "stock", "exchange rate"
+    private val REALTIME_REGEX = Regex(
+        """\b(?:latest|news|weather|price|score|today|currently|who is|right now|live score|live news|live match|live update|release date|stock price|exchange rate|2025|2026|2027)\b""",
+        RegexOption.IGNORE_CASE
     )
     private val PHONE_CMD_REGEX = Regex(
-        """^(?:turn\s+(?:on|off)\s+(?:the\s+)?(?:flashlight|torch)|(?:toggle\s+)?(?:flashlight|torch)|set\s+(?:an\s+)?alarm\b.*|set\s+(?:a\s+)?timer\b.*|open\s+(?:camera|wifi|wi-fi|bluetooth|battery|youtube|whatsapp|chrome|maps|gmail|spotify|calculator|clock|settings|gallery|contacts)\b.*|navigate\s+to\s+.+|directions\s+to\s+.+|call\s+[+0-9\s\-]{3,})$""",
+        """^(?:turn\s+(?:on|off)\s+(?:the\s+)?(?:flashlight|torch)|(?:toggle\s+)?(?:flashlight|torch)|set\s+(?:an\s+)?alarm\b.*|set\s+(?:a\s+)?timer\b.*|open\s+(?:camera|wifi|wi-fi|bluetooth|battery|youtube|whatsapp(?:\s+business)?|chrome|maps|gmail|spotify|calculator|clock|settings|gallery|contacts)\s*$|navigate\s+to\s+.+|directions\s+to\s+.+|call\s+[+0-9\s\-]{3,})$""",
         RegexOption.IGNORE_CASE
     )
     private val DATE_TIME_REGEX = Regex(
@@ -78,13 +77,10 @@ object SmartRouter {
             return RouteAction.OpenPicoClaw(text)
         }
 
-        // 4. Exact math evaluation
-        val mathExpr = MATH_PREFIX_REGEX.find(text)?.groupValues?.get(1)
-            ?: if (PURE_MATH_REGEX.matches(text) && text.any { it in "+-*/^%×÷" || text.contains("sqrt(", true) }) {
-                text
-            } else {
-                null
-            }
+        // 4. Exact math evaluation (require an actual operator or sqrt so years like "what is 2026?" go to LLM)
+        val hasOperator = { s: String -> s.any { it in "+-*/^%×÷" } || s.contains("sqrt(", true) }
+        val mathExpr = MATH_PREFIX_REGEX.find(text)?.groupValues?.get(1)?.takeIf(hasOperator)
+            ?: text.takeIf { PURE_MATH_REGEX.matches(it) && hasOperator(it) }
         if (mathExpr != null && mathExpr.any { it.isDigit() }) {
             val value = evaluateMath(mathExpr)
             if (value != null && !value.isNaN() && !value.isInfinite()) {
@@ -98,8 +94,7 @@ object SmartRouter {
         }
 
         // 5. Auto web-search detection for real-time queries
-        val lower = text.lowercase(Locale.US)
-        val autoWeb = userWebToggle || REALTIME_KEYWORDS.any { lower.contains(it) }
+        val autoWeb = userWebToggle || REALTIME_REGEX.containsMatchIn(text)
         return RouteAction.RunLlm(autoWebSearch = autoWeb)
     }
 

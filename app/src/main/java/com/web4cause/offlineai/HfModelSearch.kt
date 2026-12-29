@@ -54,7 +54,10 @@ object HfModelSearch {
     }
 
     fun listGgufFiles(repoId: String): Result<List<HfGgufFile>> = runCatching {
-        val url = "https://huggingface.co/api/models/$repoId/tree/main"
+        val cleanRepoId = repoId.trim().trim('/')
+        require(cleanRepoId.contains('/') && !cleanRepoId.contains("..")) { "Invalid repository ID" }
+        val encodedRepo = cleanRepoId.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val url = "https://huggingface.co/api/models/$encodedRepo/tree/main"
         val body = httpGet(url)
         val arr = JSONArray(body)
         val files = mutableListOf<HfGgufFile>()
@@ -62,21 +65,22 @@ object HfModelSearch {
             val obj = arr.optJSONObject(i) ?: continue
             if (obj.optString("type") != "file") continue
             val path = obj.optString("path", "").trim()
-            if (!path.endsWith(".gguf", ignoreCase = true)) continue
+            if (!path.endsWith(".gguf", ignoreCase = true) || path.contains("..")) continue
             // Skip auxiliary vision projector / sideload files that cannot run standalone
-            val lower = path.lowercase()
+            val lower = path.lowercase(java.util.Locale.US)
             if (lower.contains("mmproj") || lower.contains("sideload")) continue
 
             val lfsSize = obj.optJSONObject("lfs")?.optLong("size", 0L) ?: 0L
             val size = lfsSize.takeIf { it > 0L } ?: obj.optLong("size", 0L)
-            val fileName = path.substringAfterLast('/')
+            val fileName = path.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+            if (fileName.isBlank()) continue
             val encodedPath = path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-            val dlUrl = "https://huggingface.co/$repoId/resolve/main/$encodedPath"
+            val dlUrl = "https://huggingface.co/$encodedRepo/resolve/main/$encodedPath"
             val recommended = lower.contains("q4_k_m") || lower.contains("q4_k_s") || lower.contains("q4_0")
 
             files.add(
                 HfGgufFile(
-                    repoId = repoId,
+                    repoId = cleanRepoId,
                     filePath = path,
                     fileName = fileName,
                     sizeBytes = size,
@@ -89,27 +93,36 @@ object HfModelSearch {
         files.sortedWith(compareByDescending<HfGgufFile> { it.isRecommended }.thenBy { it.sizeBytes })
     }
 
-    private fun httpGet(urlString: String): String {
+    private fun httpGet(urlString: String, maxBytes: Int = 4 * 1024 * 1024): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("User-Agent", "OfflineAi/2.2 (web4cause.com)")
+            setRequestProperty("User-Agent", "OfflineAi/2.6 (web4cause.com)")
         }
         return try {
             conn.connect()
             if (conn.responseCode !in 200..299) {
                 error("Hugging Face returned HTTP ${conn.responseCode}")
             }
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (out.size() < maxBytes) {
+                    val r = input.read(buf, 0, minOf(buf.size, maxBytes - out.size()))
+                    if (r <= 0) break
+                    out.write(buf, 0, r)
+                }
+                out.toString("UTF-8")
+            }
         } finally {
             conn.disconnect()
         }
     }
 
     fun formatDownloads(count: Long): String = when {
-        count >= 1_000_000L -> String.format("%.1fM dl", count / 1_000_000.0)
-        count >= 1_000L -> String.format("%.1fK dl", count / 1_000.0)
+        count >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM dl", count / 1_000_000.0)
+        count >= 1_000L -> String.format(java.util.Locale.US, "%.1fK dl", count / 1_000.0)
         else -> "$count dl"
     }
 }

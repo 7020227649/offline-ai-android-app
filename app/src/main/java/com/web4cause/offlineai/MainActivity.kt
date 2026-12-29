@@ -147,7 +147,6 @@ class MainActivity : AppCompatActivity() {
         val quickClick = View.OnClickListener { v ->
             val label = (v as? Button)?.text?.toString().orEmpty()
             if (label.isNotEmpty() && !isBusy && !isGenerating) {
-                binding.quickPromptsBar.visibility = View.GONE
                 sendMessage(overrideText = label)
             }
         }
@@ -250,85 +249,6 @@ class MainActivity : AppCompatActivity() {
         binding.apiBridgeButton.setBackgroundResource(
             if (active) R.drawable.bg_pill_chip_active else R.drawable.bg_pill_chip
         )
-    }
-
-    private fun showApiBridgeDialog() {
-        val running = LocalOpenAiServer.isRunning()
-        val autoStart = settings.autoApiServerEnabled
-        val model = engine.currentModelName() ?: "(Load a model first)"
-        val statusMsg = buildString {
-            append(if (running) "Status: READY (Auto-started)\n" else "Status: STOPPED\n")
-            append("Auto-start when model loads: ${if (autoStart) "ON" else "OFF"}\n")
-            append("Local Address: ${LocalOpenAiServer.BASE_URL}\n")
-            append("Active Model: $model\n")
-            append("Requests served: ${LocalOpenAiServer.totalRequests()}\n\n")
-            append("Tap \"Save for PicoClaw\" to save picoclaw_config.json to your Downloads folder and copy the setup config automatically.")
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("PicoClaw Auto-Connect")
-            .setMessage(statusMsg)
-            .setPositiveButton("Save for PicoClaw") { _, _ ->
-                savePicoClawConfigToDownloads()
-            }
-            .setNeutralButton(if (running) "Turn OFF" else "Turn ON") { _, _ ->
-                if (running) {
-                    settings.autoApiServerEnabled = false
-                    LocalOpenAiServer.stop()
-                    addSystemNotice("PicoClaw Auto-Connect turned OFF.")
-                } else {
-                    settings.autoApiServerEnabled = true
-                    LocalOpenAiServer.start()
-                        .onSuccess {
-                            addSystemNotice("PicoClaw Auto-Connect ON at ${LocalOpenAiServer.BASE_URL}")
-                        }
-                        .onFailure { err ->
-                            addSystemNotice("Could not start API bridge: ${err.message}")
-                        }
-                }
-                updateApiBridgeUi()
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun savePicoClawConfigToDownloads() {
-        val json = LocalOpenAiServer.picoClawConfigSnippet()
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("PicoClaw Config", json))
-
-        lifecycleScope.launch {
-            val savedPath = withContext(Dispatchers.IO) {
-                runCatching {
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "picoclaw_config.json")
-                        put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
-                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
-                    }
-                    val uri = contentResolver.insert(
-                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        values
-                    ) ?: error("Downloads unavailable")
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: error("Could not write file")
-                    values.clear()
-                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-                    contentResolver.update(uri, values, null, null)
-                    "Downloads/picoclaw_config.json"
-                }.getOrNull()
-            }
-            if (savedPath != null) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Saved $savedPath & copied to clipboard!",
-                    Toast.LENGTH_LONG
-                ).show()
-                addSystemNotice("Saved PicoClaw config to $savedPath and copied to clipboard.")
-            } else {
-                Toast.makeText(this@MainActivity, "Copied PicoClaw config to clipboard!", Toast.LENGTH_SHORT).show()
-            }
-        }
     }
 
     private fun pulseView(view: View) {
@@ -454,11 +374,24 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val name = File(queryDisplayName(uri) ?: "document.txt").name
-                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("Could not read selected file")
+                    val maxBytes = 10 * 1024 * 1024
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            if (out.size() + r > maxBytes) {
+                                error("File is too large (max 10 MB).")
+                            }
+                            out.write(buf, 0, r)
+                        }
+                        out.toByteArray()
+                    } ?: error("Could not read selected file")
                     LocalRagEngine.addDocument(filesDir, name, bytes).getOrThrow()
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
             result.onSuccess { meta ->
                 addSystemNotice("Indexed \"${meta.name}\" (${meta.chunkCount} chunks). Ask questions about it anytime!")
             }.onFailure { err ->
@@ -526,6 +459,7 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 ImageAttachmentHelper.processImage(this@MainActivity, uri)
             }
+            if (isFinishing || isDestroyed) return@launch
             result.onSuccess { processed ->
                 clearPendingImage(deleteFile = true)
                 pendingImage = processed
@@ -705,6 +639,7 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = "Searching Hugging Face for \"$query\"…"
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { HfModelSearch.searchRepos(query) }
+            if (isFinishing || isDestroyed) return@launch
             setBusy(false)
             result.onSuccess { repos ->
                 if (repos.isEmpty()) {
@@ -732,6 +667,7 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = "Fetching files in $repoId…"
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { HfModelSearch.listGgufFiles(repoId) }
+            if (isFinishing || isDestroyed) return@launch
             setBusy(false)
             result.onSuccess { files ->
                 if (files.isEmpty()) {
@@ -748,11 +684,12 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(repoId)
                     .setItems(labels) { _, idx ->
                         val chosen = files[idx]
+                        val safeFileName = File(chosen.fileName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
                         val spec = ModelSpec(
-                            id = "hf-${chosen.repoId}-${chosen.fileName}",
-                            displayName = chosen.fileName.removeSuffix(".gguf"),
+                            id = "hf-${chosen.repoId}-$safeFileName",
+                            displayName = safeFileName.removeSuffix(".gguf"),
                             subtitle = "Hugging Face • ${chosen.repoId}",
-                            fileName = chosen.fileName,
+                            fileName = safeFileName,
                             downloadUrl = chosen.downloadUrl,
                             approxSizeBytes = chosen.sizeBytes.coerceAtLeast(ModelCatalog.MIN_MODEL_BYTES)
                         )
@@ -774,7 +711,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Delete") { _, _ ->
                 if (isActive) {
                     engine.release()
-                    binding.statusText.text = getString(R.string.status_no_model)
+                    lastSpeedText = null
+                    restoreReadyStatus()
                 }
                 if (settings.lastModelFile == file.name) {
                     settings.lastModelFile = null
@@ -940,29 +878,35 @@ class MainActivity : AppCompatActivity() {
         if (rawText.isEmpty() && attached == null) return
 
         // Smart router runs before the LLM for instant math, date/time, and Mind Map / PPT actions.
+        var doWebSearch = settings.webSearchEnabled
         if (attached == null) {
             val remembered = UserMemoryStore.captureFromUserMessage(filesDir, rawText)
             when (val action = SmartRouter.route(rawText, settings.webSearchEnabled)) {
                 is RouteAction.OpenMindMap -> {
                     if (overrideText == null) binding.messageInput.setText("")
-                    startActivity(
-                        Intent(this, MindMapActivity::class.java).apply {
-                            putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, action.topic)
-                        }
-                    )
+                    runCatching {
+                        startActivity(
+                            Intent(this, MindMapActivity::class.java).apply {
+                                putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, action.topic)
+                            }
+                        )
+                    }.onFailure { Toast.makeText(this, "Could not open Mind Map", Toast.LENGTH_SHORT).show() }
                     return
                 }
                 is RouteAction.OpenPpt -> {
                     if (overrideText == null) binding.messageInput.setText("")
-                    startActivity(
-                        Intent(this, PresentationActivity::class.java).apply {
-                            putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, action.topic)
-                        }
-                    )
+                    runCatching {
+                        startActivity(
+                            Intent(this, PresentationActivity::class.java).apply {
+                                putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, action.topic)
+                            }
+                        )
+                    }.onFailure { Toast.makeText(this, "Could not open PPT Studio", Toast.LENGTH_SHORT).show() }
                     return
                 }
                 is RouteAction.OpenPicoClaw -> {
                     if (overrideText == null) binding.messageInput.setText("")
+                    binding.quickPromptsBar.visibility = View.GONE
                     val status = PicoClawActions.executeCommand(this, action.command)
                     val uMsg = ChatMessage(text = rawText, isUser = true)
                     val aMsg = ChatMessage(text = status, isUser = false)
@@ -975,6 +919,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 is RouteAction.InstantReply -> {
                     if (overrideText == null) binding.messageInput.setText("")
+                    binding.quickPromptsBar.visibility = View.GONE
                     val uMsg = ChatMessage(text = rawText, isUser = true)
                     val aMsg = ChatMessage(text = action.text, isUser = false)
                     conversationHistory.add(uMsg)
@@ -985,6 +930,7 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 is RouteAction.RunLlm -> {
+                    doWebSearch = action.autoWebSearch
                     if (remembered != null) {
                         addSystemNotice("Saved to Memory: \"$remembered\"")
                     }
@@ -1029,8 +975,6 @@ class MainActivity : AppCompatActivity() {
             maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(384) else baseConfig.maxTokens,
             systemPrompt = combinedSystemPrompt
         )
-        val routed = SmartRouter.route(rawText, settings.webSearchEnabled)
-        val doWebSearch = (routed as? RouteAction.RunLlm)?.autoWebSearch ?: settings.webSearchEnabled
 
         stopRequested = false
         setGenerating(true)
@@ -1092,6 +1036,7 @@ class MainActivity : AppCompatActivity() {
 
             val lastUiPostMs = java.util.concurrent.atomic.AtomicLong(0L)
             val pendingUiUpdate = java.util.concurrent.atomic.AtomicBoolean(false)
+            val generationDone = java.util.concurrent.atomic.AtomicBoolean(false)
             val chunkCount = java.util.concurrent.atomic.AtomicInteger(0)
             val genStartMs = android.os.SystemClock.uptimeMillis()
 
@@ -1100,13 +1045,13 @@ class MainActivity : AppCompatActivity() {
                     buffer.append(chunk)
                     chunkCount.incrementAndGet()
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (!pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 65L)) {
+                    if (!generationDone.get() && !pendingUiUpdate.get() && (now - lastUiPostMs.get() >= 65L)) {
                         if (pendingUiUpdate.compareAndSet(false, true)) {
                             lastUiPostMs.set(now)
                             val snapshotText = formatThinkBlocks(buffer.toString())
                             runOnUiThread {
                                 pendingUiUpdate.set(false)
-                                if (!isFinishing && !isDestroyed) {
+                                if (!generationDone.get() && !isFinishing && !isDestroyed) {
                                     updateStreamingBubbleInPlace(assistantIdx, snapshotText)
                                 }
                             }
@@ -1114,6 +1059,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            generationDone.set(true)
+            if (isFinishing || isDestroyed) return@launch
 
             val elapsedSec = ((android.os.SystemClock.uptimeMillis() - genStartMs) / 1000.0).coerceAtLeast(0.1)
             val totalChunks = chunkCount.get()
@@ -1203,6 +1150,7 @@ class MainActivity : AppCompatActivity() {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
+                setRequestProperty("User-Agent", "OfflineAi/2.6 (web4cause.com)")
             }
             conn.connect()
             val code = conn.responseCode
@@ -1262,8 +1210,10 @@ class MainActivity : AppCompatActivity() {
                                         if (pct != lastPct) {
                                             lastPct = pct
                                             withContext(Dispatchers.Main) {
-                                                binding.statusText.text =
-                                                    "Downloading ${spec.displayName}… $pct%"
+                                                if (!isFinishing && !isDestroyed) {
+                                                    binding.statusText.text =
+                                                        "Downloading ${spec.displayName}… $pct%"
+                                                }
                                             }
                                         }
                                     }
@@ -1352,14 +1302,20 @@ class MainActivity : AppCompatActivity() {
                 runCatching { engine.loadModel(file, maxCtx = ctxSize).getOrThrow() }
             }
             crashGuardPrefs.edit().remove("pending_load_file").apply()
+            if (isFinishing || isDestroyed) return@launch
             result.onSuccess { name ->
                 settings.lastModelFile = name
+                lastSpeedText = null
                 binding.statusText.text = getString(R.string.status_ready, name)
                 addSystemNotice("Loaded model: $name (ctx=$ctxSize)")
-                // Automatically start the local PicoClaw API bridge so non-techy users don't have to configure anything.
+                // Automatically start the local PicoClaw API bridge on IO thread so non-techy users don't have to configure anything.
                 if (settings.autoApiServerEnabled && !LocalOpenAiServer.isRunning()) {
-                    LocalOpenAiServer.start()
-                    updateApiBridgeUi()
+                    withContext(Dispatchers.IO) {
+                        LocalOpenAiServer.start()
+                    }
+                    if (!isFinishing && !isDestroyed) {
+                        updateApiBridgeUi()
+                    }
                 }
             }.onFailure { err ->
                 binding.statusText.text = getString(R.string.status_no_model)
@@ -1410,25 +1366,37 @@ class MainActivity : AppCompatActivity() {
                         body = message.text
                     )
                     "Share" -> {
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, message.text)
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, message.text)
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "Share message"))
+                        }.onFailure { err ->
+                            Toast.makeText(this, "Could not open share sheet: ${err.message}", Toast.LENGTH_SHORT).show()
                         }
-                        startActivity(Intent.createChooser(sendIntent, "Share message"))
                     }
                     "Open as Mind Map" -> {
-                        val intent = Intent(this, MindMapActivity::class.java).apply {
-                            putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Mind Map")
-                            putExtra(MindMapActivity.EXTRA_INITIAL_OUTLINE, message.text)
+                        runCatching {
+                            val intent = Intent(this, MindMapActivity::class.java).apply {
+                                putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Mind Map")
+                                putExtra(MindMapActivity.EXTRA_INITIAL_OUTLINE, message.text)
+                            }
+                            startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(this, "Could not open Mind Map", Toast.LENGTH_SHORT).show()
                         }
-                        startActivity(intent)
                     }
                     "Create PPT" -> {
-                        val intent = Intent(this, PresentationActivity::class.java).apply {
-                            putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Presentation")
-                            putExtra(PresentationActivity.EXTRA_INITIAL_TEXT, message.text)
+                        runCatching {
+                            val intent = Intent(this, PresentationActivity::class.java).apply {
+                                putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, retryPrompt ?: "Presentation")
+                                putExtra(PresentationActivity.EXTRA_INITIAL_TEXT, message.text)
+                            }
+                            startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(this, "Could not open PPT Studio", Toast.LENGTH_SHORT).show()
                         }
-                        startActivity(intent)
                     }
                     "Retry" -> {
                         if (!retryPrompt.isNullOrBlank()) {
@@ -1524,7 +1492,7 @@ class MainActivity : AppCompatActivity() {
             holder.binding.messageText.text = text
             holder.binding.messageText.visibility = View.VISIBLE
         } else {
-            adapter.notifyItemChanged(index, "text")
+            adapter.notifyItemChanged(index, ChatAdapter.PAYLOAD_TEXT)
         }
         if (shouldFollow) {
             binding.chatRecyclerView.scrollToPosition(index)

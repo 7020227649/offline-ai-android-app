@@ -17,7 +17,7 @@ object UserMemoryStore {
         RegexOption.IGNORE_CASE
     )
     private val MY_NAME_REGEX = Regex(
-        """\bmy\s+name\s+is\s+([A-Za-z][A-Za-z\s]{0,30})""",
+        """\bmy\s+name\s+is\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2}?)(?=\s+(?:and|from|in|who|i|but|so)\b|[,.!?;:]|$)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -89,8 +89,10 @@ object UserMemoryStore {
             val arr = JSONArray()
             for (item in list) arr.put(item)
             temp.writeText(arr.toString(), Charsets.UTF_8)
-            if (file.exists()) file.delete()
-            temp.renameTo(file)
+            if (!temp.renameTo(file)) {
+                if (file.exists()) file.delete()
+                temp.renameTo(file)
+            }
         }
     }
 }

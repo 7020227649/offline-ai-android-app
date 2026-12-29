@@ -63,8 +63,10 @@ object MindMapStorage {
                 )
             }
             temp.writeText(arr.toString(), Charsets.UTF_8)
-            if (file.exists()) file.delete()
-            temp.renameTo(file)
+            if (!temp.renameTo(file)) {
+                if (file.exists()) file.delete()
+                temp.renameTo(file)
+            }
         }
     }
 

@@ -3,6 +3,8 @@ package com.web4cause.offlineai
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.LruCache
 import com.google.mlkit.vision.common.InputImage
@@ -84,15 +86,42 @@ object ImageAttachmentHelper {
             BitmapFactory.decodeStream(it, null, decodeOpts)
         } ?: return null
 
-        val curMax = max(raw.width, raw.height)
-        if (curMax <= maxDim) return raw
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val rotated = rotateByExif(raw, orientation)
+        val curMax = max(rotated.width, rotated.height)
+        if (curMax <= maxDim) return rotated
 
         val scale = maxDim.toFloat() / curMax.toFloat()
-        val targetW = max(1, (raw.width * scale).toInt())
-        val targetH = max(1, (raw.height * scale).toInt())
-        val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
-        if (scaled !== raw) raw.recycle()
+        val targetW = max(1, (rotated.width * scale).toInt())
+        val targetH = max(1, (rotated.height * scale).toInt())
+        val scaled = Bitmap.createScaledBitmap(rotated, targetW, targetH, true)
+        if (scaled !== rotated) rotated.recycle()
         return scaled
+    }
+
+    private fun rotateByExif(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            else -> return bitmap
+        }
+        return runCatching {
+            val out = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (out !== bitmap) bitmap.recycle()
+            out
+        }.getOrDefault(bitmap)
     }
 
     private suspend fun extractTextOffline(bitmap: Bitmap): String = suspendCoroutine { cont ->

@@ -336,14 +336,16 @@ class MindMapView @JvmOverloads constructor(
     fun renderToBitmap(): Bitmap? {
         if (placedNodes.isEmpty()) return null
         val margin = (48f * density).toInt()
-        val bw = (contentBounds.width() + margin * 2).toInt().coerceIn(400, 3200)
-        val bh = (contentBounds.height() + margin * 2).toInt().coerceIn(300, 3200)
+        val bw = (contentBounds.width() + margin * 2).toInt().coerceIn(400, 2048)
+        val bh = (contentBounds.height() + margin * 2).toInt().coerceIn(300, 2048)
         val scale = min(
             (bw - margin * 2f) / contentBounds.width().coerceAtLeast(1f),
             (bh - margin * 2f) / contentBounds.height().coerceAtLeast(1f)
         )
 
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val bmp = runCatching {
+            Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        }.getOrNull() ?: return null
         val canvas = Canvas(bmp)
         canvas.drawColor(bgColor)
         canvas.save()

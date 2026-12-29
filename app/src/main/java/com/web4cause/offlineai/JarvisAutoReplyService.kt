@@ -24,14 +24,36 @@ class JarvisAutoReplyService : NotificationListenerService() {
     private val lastReplyTimeBySender = ConcurrentHashMap<String, Long>()
     private val lastSeenSignature = ConcurrentHashMap<String, String>()
     private val greetedSenders = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightSenders = ConcurrentHashMap.newKeySet<String>()
 
     companion object {
         const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         const val PKG_WHATSAPP_NORMAL = "com.whatsapp"
         private const val COOLDOWN_MS = 8_000L
+        private const val MAX_TRACKED_SENDERS = 200
+        private val NEW_MESSAGES_REGEX = Regex("""^\d+\s+new\s+messages?\b""", RegexOption.IGNORE_CASE)
+        private val CLOSED_THINK_REGEX = Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        private val UNCLOSED_THINK_REGEX = Regex("<think>.*$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        private val STOP_TOKEN_REGEX = Regex("""</think>|<end_of_turn>|<\|end_of_turn\|>|<\|im_end\|>|<\|eot_id\|>|<\|endoftext\|>|<\|end\|>|</s>""")
+        private val IGNORED_STATUS_TEXTS = setOf(
+            "checking for new messages",
+            "incoming voice call",
+            "incoming video call",
+            "missed voice call",
+            "missed video call",
+            "ongoing voice call",
+            "ongoing video call",
+            "ringing…",
+            "ringing...",
+            "waiting for this message"
+        )
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        runCatching { handleNotification(sbn) }
+    }
+
+    private fun handleNotification(sbn: StatusBarNotification?) {
         sbn ?: return
         val settings = AppSettings(this)
         if (!settings.jarvisEnabled) return
@@ -44,8 +66,9 @@ class JarvisAutoReplyService : NotificationListenerService() {
 
         val notification = sbn.notification ?: return
 
-        // Ignore grouped summary notifications
+        // Ignore grouped summary notifications and ongoing call/service banners
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val extras = notification.extras ?: return
 
@@ -59,10 +82,9 @@ class JarvisAutoReplyService : NotificationListenerService() {
         val incomingText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (incomingText.isEmpty()) return
 
-        // Ignore WhatsApp internal status messages
-        if (incomingText.equals("Checking for new messages", true) ||
-            incomingText.contains("new messages", true) && incomingText.first().isDigit()
-        ) {
+        // Ignore WhatsApp internal status and call notifications
+        val lowerIncoming = incomingText.lowercase()
+        if (lowerIncoming in IGNORED_STATUS_TEXTS || NEW_MESSAGES_REGEX.containsMatchIn(incomingText)) {
             return
         }
 
@@ -70,8 +92,9 @@ class JarvisAutoReplyService : NotificationListenerService() {
         val sig = "$incomingText|${sbn.postTime / 3000L}"
         if (lastSeenSignature[sender] == sig) return
         lastSeenSignature[sender] = sig
+        pruneCachesIfNeeded()
 
-        // Avoid rapid loops with a per-contact cooldown
+        // Avoid rapid loops or concurrent double-replies for the same contact
         val now = System.currentTimeMillis()
         val prev = lastReplyTimeBySender[sender] ?: 0L
         if (now - prev < COOLDOWN_MS) return
@@ -79,26 +102,54 @@ class JarvisAutoReplyService : NotificationListenerService() {
         // Locate Android RemoteInput reply action
         val replyPair = findReplyAction(notification) ?: return
         val (replyAction, remoteInput) = replyPair
-        lastReplyTimeBySender[sender] = now
+
+        if (!inFlightSenders.add(sender)) return
 
         val assistantName = settings.jarvisName.ifBlank { "Jarvis" }
-        val isFirstGreeting = greetedSenders.add(sender)
+        val isFirstGreeting = !greetedSenders.contains(sender)
         val customNote = settings.jarvisRules
 
-        worker.execute {
-            val replyText = generateJarvisReply(
-                assistantName = assistantName,
-                sender = sender,
-                incomingText = incomingText,
-                isFirstGreeting = isFirstGreeting,
-                customRules = customNote
-            )
-            if (replyText.isNotBlank()) {
-                val sent = sendDirectReply(replyAction, remoteInput, replyText)
-                if (sent) {
-                    JarvisLog.add(sender, incomingText, replyText)
+        val submitted = runCatching {
+            worker.execute {
+                try {
+                    val replyText = generateJarvisReply(
+                        assistantName = assistantName,
+                        sender = sender,
+                        incomingText = incomingText,
+                        isFirstGreeting = isFirstGreeting,
+                        customRules = customNote
+                    )
+                    if (replyText.isNotBlank()) {
+                        val sent = sendDirectReply(replyAction, remoteInput, replyText)
+                        if (sent) {
+                            lastReplyTimeBySender[sender] = System.currentTimeMillis()
+                            greetedSenders.add(sender)
+                            JarvisLog.add(sender, incomingText, replyText)
+                        }
+                    }
+                } finally {
+                    inFlightSenders.remove(sender)
                 }
             }
+        }
+        if (submitted.isFailure) {
+            inFlightSenders.remove(sender)
+        }
+    }
+
+    private fun pruneCachesIfNeeded() {
+        val cutoff = System.currentTimeMillis() - 3_600_000L
+        if (lastReplyTimeBySender.size > MAX_TRACKED_SENDERS) {
+            lastReplyTimeBySender.entries.removeIf { it.value < cutoff }
+            if (lastReplyTimeBySender.size > MAX_TRACKED_SENDERS) {
+                lastReplyTimeBySender.clear()
+            }
+        }
+        if (lastSeenSignature.size > MAX_TRACKED_SENDERS) {
+            lastSeenSignature.clear()
+        }
+        if (greetedSenders.size > MAX_TRACKED_SENDERS * 2) {
+            greetedSenders.clear()
         }
     }
 
@@ -109,13 +160,11 @@ class JarvisAutoReplyService : NotificationListenerService() {
         isFirstGreeting: Boolean,
         customRules: String
     ): String {
-        val introPrefix = if (isFirstGreeting) {
-            "Hi! I'm $assistantName, Sagar Deshmukh's assistant. "
-        } else {
-            ""
-        }
-
-        val businessContext = BusinessKnowledge.retrieveContext(incomingText, maxChunks = 3)
+        val businessContext = BusinessKnowledge.retrieveContext(
+            incomingText,
+            maxChunks = 3,
+            strictForGeneralChat = false
+        )
         val engine = EngineHolder.engine
         if (!engine.isModelLoaded()) {
             return BusinessKnowledge.quickFallbackReply(incomingText, assistantName, isFirstGreeting)
@@ -153,7 +202,9 @@ class JarvisAutoReplyService : NotificationListenerService() {
         ) { chunk -> sb.append(chunk) }
 
         val output = sb.toString()
-            .replace(Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
+            .replace(CLOSED_THINK_REGEX, "")
+            .replace(UNCLOSED_THINK_REGEX, "")
+            .replace(STOP_TOKEN_REGEX, "")
             .trim()
 
         return if (res.isSuccess && output.isNotEmpty()) {

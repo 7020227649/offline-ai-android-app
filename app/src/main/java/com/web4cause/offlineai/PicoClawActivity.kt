@@ -2,11 +2,13 @@ package com.web4cause.offlineai
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -29,7 +31,17 @@ class PicoClawActivity : AppCompatActivity() {
         setContentView(binding.root)
         settings = AppSettings(this)
 
+        PicoClawActions.registerTorchCallback(this)
         refreshStatus()
+
+        binding.picoCommandInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEND) {
+                binding.picoRunButton.performClick()
+                true
+            } else {
+                false
+            }
+        }
 
         binding.picoRunButton.setOnClickListener {
             val cmd = binding.picoCommandInput.text?.toString()?.trim().orEmpty()
@@ -63,18 +75,27 @@ class PicoClawActivity : AppCompatActivity() {
         binding.btnNavigate.setOnClickListener { showNavigateDialog() }
 
         binding.btnWifi.setOnClickListener {
-            PicoClawActions.openSettings(this, Settings.ACTION_WIFI_SETTINGS)
+            PicoClawActions.openSettings(this, Settings.ACTION_WIFI_SETTINGS).onFailure {
+                reportActionError("Could not open Wi-Fi settings: ${it.message}")
+            }
         }
         binding.btnBluetooth.setOnClickListener {
-            PicoClawActions.openSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS)
+            PicoClawActions.openSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS).onFailure {
+                reportActionError("Could not open Bluetooth settings: ${it.message}")
+            }
         }
         binding.btnCalendar.setOnClickListener {
             promptSingleInput("Add Calendar Event", "Meeting title") { title ->
-                PicoClawActions.openCalendarEvent(this, title)
+                PicoClawActions.openCalendarEvent(this, title).fold(
+                    onSuccess = { binding.picoResultText.text = "Opened Calendar event creator." },
+                    onFailure = { reportActionError("Could not open Calendar: ${it.message}") }
+                )
             }
         }
         binding.btnBatterySaver.setOnClickListener {
-            PicoClawActions.openSettings(this, Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            PicoClawActions.openSettings(this, Settings.ACTION_BATTERY_SAVER_SETTINGS).onFailure {
+                reportActionError("Could not open Battery Saver: ${it.message}")
+            }
         }
 
         binding.btnToggleApi.setOnClickListener {
@@ -82,13 +103,19 @@ class PicoClawActivity : AppCompatActivity() {
                 settings.autoApiServerEnabled = false
                 LocalOpenAiServer.stop()
                 Toast.makeText(this, "API Bridge stopped", Toast.LENGTH_SHORT).show()
+                refreshStatus()
             } else {
                 settings.autoApiServerEnabled = true
-                LocalOpenAiServer.start()
-                    .onSuccess { Toast.makeText(this, "API Bridge started!", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, "Error: ${it.message}", Toast.LENGTH_SHORT).show() }
+                binding.btnToggleApi.isEnabled = false
+                lifecycleScope.launch {
+                    val res = withContext(Dispatchers.IO) { LocalOpenAiServer.start() }
+                    if (isFinishing || isDestroyed) return@launch
+                    binding.btnToggleApi.isEnabled = true
+                    res.onSuccess { Toast.makeText(this@PicoClawActivity, "API Bridge started!", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(this@PicoClawActivity, "Error: ${it.message}", Toast.LENGTH_SHORT).show() }
+                    refreshStatus()
+                }
             }
-            refreshStatus()
         }
 
         binding.btnSavePicoConfig.setOnClickListener {
@@ -123,7 +150,9 @@ class PicoClawActivity : AppCompatActivity() {
             runCatching {
                 startActivity(android.content.Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }.onFailure {
-                PicoClawActions.openSettings(this, Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                PicoClawActions.openSettings(this, Settings.ACTION_BATTERY_SAVER_SETTINGS).onFailure { err ->
+                    reportActionError("Could not open battery settings: ${err.message}")
+                }
             }
         }
     }
@@ -134,6 +163,7 @@ class PicoClawActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
+        binding.btnFlashlight.text = if (PicoClawActions.isTorchOn()) "Flashlight: ON" else "Flashlight"
         binding.deviceStatusText.text = PicoClawActions.getDeviceStatusSummary(this)
         val running = LocalOpenAiServer.isRunning()
         val model = EngineHolder.engine.currentModelName() ?: "(No model loaded yet)"
@@ -173,15 +203,24 @@ class PicoClawActivity : AppCompatActivity() {
         binding.jarvisLogText.text = JarvisLog.formatAll()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun reportActionError(message: String) {
+        binding.picoResultText.text = message
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
     private fun isNotificationAccessEnabled(): Boolean {
         val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
-        return enabled.contains(packageName)
+        return enabled.split(':').any { entry ->
+            ComponentName.unflattenFromString(entry)?.packageName == packageName
+        }
     }
 
     private fun showJarvisSetupDialog() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setPadding(dp(20), dp(12), dp(20), dp(6))
         }
         val nameInput = EditText(this).apply {
             hint = "Assistant name (e.g. Jarvis)"
@@ -239,7 +278,7 @@ class PicoClawActivity : AppCompatActivity() {
     private fun promptSingleInput(title: String, hint: String, onSubmit: (String) -> Unit) {
         val input = EditText(this).apply {
             this.hint = hint
-            setPadding(48, 32, 48, 24)
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
         AlertDialog.Builder(this)
             .setTitle(title)
@@ -276,7 +315,7 @@ class PicoClawActivity : AppCompatActivity() {
     private fun showSmsDialog() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setPadding(dp(20), dp(12), dp(20), dp(6))
         }
         val numInput = EditText(this).apply { hint = "Phone number" }
         val bodyInput = EditText(this).apply { hint = "Message text" }
@@ -338,6 +377,7 @@ class PicoClawActivity : AppCompatActivity() {
                     true
                 }.getOrDefault(false)
             }
+            if (isFinishing || isDestroyed) return@launch
             val msg = if (saved) {
                 "Saved Downloads/picoclaw_config.json & copied!"
             } else {

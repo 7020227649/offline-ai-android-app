@@ -29,6 +29,9 @@ constexpr const char* kStopMarkers[] = {
     "<|im_end|>",
     "<|endoftext|>",
     "<|eot_id|>",
+    "<end_of_turn>",
+    "<|end_of_turn|>",
+    "<|end|>",
     "<｜end▁of▁sentence｜>",
     "</s>"
 };
@@ -430,6 +433,7 @@ Java_com_web4cause_offlineai_LocalModelEngine_nativeGenerateStream(
 
         llama_batch batch = llama_batch_get_one(&tok, 1);
         if (llama_decode(g_ctx, batch) != 0) {
+            LOGE("llama_decode failed during generation at token %d", i);
             break;
         }
     }

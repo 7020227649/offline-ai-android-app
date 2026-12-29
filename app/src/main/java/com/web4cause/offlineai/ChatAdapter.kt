@@ -14,7 +14,7 @@ class ChatAdapter(
 ) : RecyclerView.Adapter<ChatAdapter.MessageViewHolder>() {
 
     companion object {
-        private const val PAYLOAD_TEXT = "text"
+        internal const val PAYLOAD_TEXT = "text"
     }
 
     class MessageViewHolder(val binding: ItemMessageBinding) :

@@ -32,6 +32,7 @@ object LocalOpenAiServer {
 
     fun totalRequests(): Int = requestCount.get()
 
+    @Synchronized
     fun start(port: Int = PORT): Result<Unit> = runCatching {
         if (running.get()) return@runCatching
         val sock = ServerSocket(port, 16, InetAddress.getByName(HOST))
@@ -44,7 +45,7 @@ object LocalOpenAiServer {
         acceptThread = Thread({
             while (running.get()) {
                 val client = runCatching { sock.accept() }.getOrNull() ?: break
-                workerPool.execute { handleClient(client) }
+                runCatching { workerPool.execute { handleClient(client) } }
             }
         }, "OfflineAi-OpenAI-Server").apply {
             isDaemon = true
@@ -52,44 +53,53 @@ object LocalOpenAiServer {
         }
     }
 
+    @Synchronized
     fun stop() {
         running.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
         acceptThread = null
+        workerPool.shutdownNow()
     }
 
     private fun handleClient(socket: Socket) {
-        socket.use { sock ->
-            sock.soTimeout = 60_000
-            val input = BufferedInputStream(sock.getInputStream())
-            val output = sock.getOutputStream()
+        runCatching {
+            socket.use { sock ->
+                sock.soTimeout = 60_000
+                val input = BufferedInputStream(sock.getInputStream())
+                val output = sock.getOutputStream()
 
-            val requestLine = readLineAscii(input) ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0].uppercase()
-            val path = parts[1].substringBefore('?')
+                val requestLine = readLineAscii(input) ?: return
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) return
+                val method = parts[0].uppercase()
+                val path = parts[1].substringBefore('?')
 
-            val headers = mutableMapOf<String, String>()
-            while (true) {
-                val line = readLineAscii(input) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase()] =
-                        line.substring(colon + 1).trim()
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        headers[line.substring(0, colon).trim().lowercase()] =
+                            line.substring(colon + 1).trim()
+                    }
                 }
-            }
 
-            if (method == "OPTIONS") {
-                sendCorsPreflight(output)
-                return
-            }
+                if (method == "OPTIONS") {
+                    sendCorsPreflight(output)
+                    return
+                }
 
-            val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 2_000_000) ?: 0
-            val bodyBytes = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
-            val bodyText = String(bodyBytes, Charsets.UTF_8)
+                val isChunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+                val bodyBytes = when {
+                    isChunked -> readChunkedBytes(input, 2_000_000)
+                    else -> {
+                        val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 2_000_000) ?: 0
+                        if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
+                    }
+                }
+                val bodyText = String(bodyBytes, Charsets.UTF_8)
 
             when {
                 method == "GET" && (path == "/" || path == "/health") -> {
@@ -127,6 +137,7 @@ object LocalOpenAiServer {
                     sendJson(output, 404, err.toString())
                 }
             }
+        }
         }
     }
 
@@ -196,10 +207,13 @@ object LocalOpenAiServer {
                 "Cache-Control: no-cache\r\n" +
                 "Connection: close\r\n" +
                 "Access-Control-Allow-Origin: *\r\n\r\n"
-            output.write(headers.toByteArray(Charsets.UTF_8))
-            output.flush()
+            val headerOk = runCatching {
+                output.write(headers.toByteArray(Charsets.UTF_8))
+                output.flush()
+            }.isSuccess
+            if (!headerOk) return
 
-            engine.generateStream(turns.takeLast(8), config) { chunk ->
+            val streamResult = engine.generateStream(turns.takeLast(8), config) { chunk ->
                 val deltaObj = JSONObject().put("content", chunk)
                 val choice = JSONObject().put("index", 0).put("delta", deltaObj).put("finish_reason", JSONObject.NULL)
                 val payload = JSONObject()
@@ -212,6 +226,20 @@ object LocalOpenAiServer {
                     output.write("data: $payload\n\n".toByteArray(Charsets.UTF_8))
                     output.flush()
                 }
+            }
+
+            if (streamResult.isFailure) {
+                val errPayload = JSONObject().put(
+                    "error",
+                    JSONObject()
+                        .put("message", streamResult.exceptionOrNull()?.message ?: "Generation failed")
+                        .put("type", "server_error")
+                )
+                runCatching {
+                    output.write("data: $errPayload\n\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+                return
             }
 
             val endChoice = JSONObject().put("index", 0).put("delta", JSONObject()).put("finish_reason", "stop")
@@ -287,6 +315,23 @@ object LocalOpenAiServer {
         return if (readTotal == length) out else out.copyOf(readTotal)
     }
 
+    private fun readChunkedBytes(input: BufferedInputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        while (out.size() < maxBytes) {
+            val sizeLine = readLineAscii(input)?.substringBefore(';')?.trim() ?: break
+            val chunkSize = sizeLine.toIntOrNull(16) ?: break
+            if (chunkSize <= 0) break
+            val remaining = maxBytes - out.size()
+            val toRead = minOf(chunkSize, remaining)
+            val data = readExactBytes(input, toRead)
+            out.write(data)
+            if (chunkSize > remaining) break
+            // Consume trailing CRLF after chunk payload
+            readLineAscii(input)
+        }
+        return out.toByteArray()
+    }
+
     private fun sendCorsPreflight(output: OutputStream) {
         val resp = "HTTP/1.1 204 No Content\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
@@ -319,11 +364,11 @@ object LocalOpenAiServer {
 
     fun picoClawConfigSnippet(): String {
         val model = EngineHolder.engine.currentModelName() ?: "offline-ai-local"
-        return """{
-  "provider": "openai",
-  "api_base": "$BASE_URL",
-  "api_key": "offline-ai",
-  "model": "$model"
-}"""
+        return JSONObject()
+            .put("provider", "openai")
+            .put("api_base", BASE_URL)
+            .put("api_key", "offline-ai")
+            .put("model", model)
+            .toString(2)
     }
 }
