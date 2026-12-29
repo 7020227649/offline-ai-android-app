@@ -26,6 +26,39 @@
             android:visibility="gone" />
 
         <LinearLayout
+            android:id="@+id/toolStepCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_thinking_card"
+            android:orientation="vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/toolStepHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🔧 Tool step  (tap to show)"
+                android:textColor="@color/status_ready"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/toolStepBody"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:lineSpacingMultiplier="1.15"
+                android:maxWidth="264dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/thinkingCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -41,7 +74,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="💭 Thought process  (tap to hide)"
-                android:textColor="#93C5FD"
+                android:textColor="@color/primary_bright"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -53,7 +86,7 @@
                 android:fontFamily="monospace"
                 android:lineSpacingMultiplier="1.15"
                 android:maxWidth="264dp"
-                android:textColor="#94A3B8"
+                android:textColor="@color/text_secondary"
                 android:textSize="11.5sp" />
         </LinearLayout>
 
@@ -116,10 +149,19 @@
                 android:paddingHorizontal="11dp"
                 android:text="Save"
                 android:textAllCaps="false"
-                android:textColor="#6EE7B7"
+                android:textColor="@color/status_ready"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/statsText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_muted"
+            android:textSize="10sp"
+            android:visibility="gone" />
 
     </LinearLayout>
 

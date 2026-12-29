@@ -4,14 +4,14 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:endColor="#0D1424"
-                android:startColor="#090D16" />
+                android:endColor="@color/surface_header_end"
+                android:startColor="@color/surface_header_start" />
         </shape>
     </item>
     <item android:gravity="bottom">
         <shape android:shape="rectangle">
             <size android:height="1dp" />
-            <solid android:color="#1E293B" />
+            <solid android:color="@color/surface_divider" />
         </shape>
     </item>
 </layer-list>

@@ -56,7 +56,10 @@ object ChatThreadStore {
                                 isUser = m.optBoolean("isUser", false),
                                 imagePath = imagePath,
                                 id = m.optString("id", "").ifBlank { UUID.randomUUID().toString() },
-                                pinned = m.optBoolean("pinned", false)
+                                pinned = m.optBoolean("pinned", false),
+                                statsLine = m.optString("statsLine", ""),
+                                toolName = m.optString("toolName", ""),
+                                toolDetail = m.optString("toolDetail", "")
                             )
                         )
                     }
@@ -160,6 +163,9 @@ object ChatThreadStore {
                         .put("text", m.text)
                         .put("isUser", m.isUser)
                         .put("pinned", m.pinned)
+                    if (m.statsLine.isNotEmpty()) mo.put("statsLine", m.statsLine)
+                    if (m.toolName.isNotEmpty()) mo.put("toolName", m.toolName)
+                    if (m.toolDetail.isNotEmpty()) mo.put("toolDetail", m.toolDetail)
                     if (!m.imagePath.isNullOrBlank()) {
                         mo.put("imagePath", m.imagePath)
                     }

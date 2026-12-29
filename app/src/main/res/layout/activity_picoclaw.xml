@@ -500,6 +500,27 @@
                         android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnCopyOpenCodeConfig"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_pill_chip"
+                    android:minHeight="0dp"
+                    android:text="Copy AntiGem / OpenCode Config"
+                    android:textAllCaps="false"
+                    android:textColor="@color/primary_bright"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="AntiGem setup: Enable Always-On Mode, then paste this into OpenCode provider settings to use Offline Ai as your free offline fallback."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
             </LinearLayout>
 
         </LinearLayout>

@@ -150,6 +150,18 @@ class PicoClawActivity : AppCompatActivity() {
             savePicoClawConfigToDownloads()
         }
 
+        binding.btnCopyOpenCodeConfig.setOnClickListener {
+            val snippet = LocalOpenAiServer.openCodeConfigSnippet()
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("AntiGem OpenCode Config", snippet))
+            binding.picoResultText.text = "Copied AntiGem / OpenCode config for ${LocalOpenAiServer.BASE_URL}!"
+            Toast.makeText(
+                this,
+                "Copied! Paste into AntiGem → OpenCode provider settings.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
         binding.btnJarvisToggle.setOnClickListener {
             settings.jarvisEnabled = !settings.jarvisEnabled
             if (settings.jarvisEnabled && !isNotificationAccessEnabled()) {

@@ -7,5 +7,8 @@ data class ChatMessage(
     val isUser: Boolean,
     val imagePath: String? = null,
     val id: String = UUID.randomUUID().toString(),
-    val pinned: Boolean = false
+    val pinned: Boolean = false,
+    val statsLine: String = "",
+    val toolName: String = "",
+    val toolDetail: String = ""
 )

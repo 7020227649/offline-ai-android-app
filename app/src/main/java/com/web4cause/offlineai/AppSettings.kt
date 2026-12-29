@@ -29,6 +29,11 @@ class AppSettings(context: Context) {
         private const val KEY_APP_LOCK = "app_lock_enabled"
         private const val KEY_AGENT_TOOLS = "agent_tools_enabled"
         private const val KEY_ONBOARDING_SHOWN = "onboarding_shown"
+        private const val KEY_THEME_MODE = "theme_mode"
+
+        const val THEME_DARK = "dark"
+        const val THEME_LIGHT = "light"
+        const val THEME_SYSTEM = "system"
         private const val KEY_JARVIS_MEDIA_ACK = "jarvis_media_ack_enabled"
         private const val KEY_BENCH_PREFIX = "bench_toks_"
         private const val KEY_JARVIS_ENABLED = "jarvis_enabled"
@@ -142,6 +147,13 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ONBOARDING_SHOWN, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ONBOARDING_SHOWN, value).apply()
+        }
+
+    /** "dark" (default), "light", or "system". */
+    var themeMode: String
+        get() = prefs.getString(KEY_THEME_MODE, THEME_DARK) ?: THEME_DARK
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, value).apply()
         }
 
     var jarvisMediaAckEnabled: Boolean

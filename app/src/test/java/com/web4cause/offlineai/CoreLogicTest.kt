@@ -296,4 +296,14 @@ class CoreLogicTest {
         assertEquals("js", typed[0].language)
         assertEquals("console.log(42)", typed[0].code)
     }
+
+    @Test
+    fun tokenStatsHelper_formatsOfflineStats() {
+        assertEquals(0, TokenStatsHelper.estimateTokens("   "))
+        assertTrue(TokenStatsHelper.estimateTokens("Hello world, this is a test!") >= 6)
+        val line = TokenStatsHelper.formatOfflineStats(promptTokens = 40, outputTokens = 60, elapsedSeconds = 2.0, chunksCount = 60)
+        assertTrue(line.contains("100 tok (40 in / 60 out)"))
+        assertTrue(line.contains("30.0 tok/s"))
+        assertTrue(line.contains("\$0.00 offline"))
+    }
 }

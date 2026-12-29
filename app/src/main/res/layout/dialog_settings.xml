@@ -157,9 +157,21 @@
                 android:minHeight="0dp"
                 android:text="AI Tools: ON"
                 android:textAllCaps="false"
-                android:textColor="#6EE7B7"
+                android:textColor="@color/status_ready"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/themeModeButton"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_pill_chip"
+            android:minHeight="0dp"
+            android:text="Theme: Dark"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp" />
 
     </LinearLayout>
 </ScrollView>

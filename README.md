@@ -11,6 +11,12 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.13.0` (AntiGem-Inspired UX & Bridge)
+- **Light / Dark / System Theme Switcher:** Full DayNight palettes (`values/colors.xml` + `values-night/colors.xml`) with semantic drawable tokens—defaults to Obsidian Dark and switches cleanly in **Settings**.
+- **Token & Cost Counter per Reply (`TokenStatsHelper.kt`):** Compact footer beneath every AI reply showing total/in/out tokens, speed (`tok/s`), elapsed time, and **`$0.00 offline`**.
+- **Collapsible Tool-Step Cards:** Live expandable `🔧 Tool: <name> ✓` card above replies whenever an AI tool runs (like AntiGem's agent step cards), persisted across app restarts.
+- **AntiGem / OpenCode One-Tap Config:** Added **Copy AntiGem / OpenCode Config** inside **PicoClaw Hub** so AntiGem's OpenCode agent can use Offline Ai (`http://127.0.0.1:8080/v1`) as its free offline brain.
+
 ## What's New in `v2.12.0` (Coding Mode)
 - **Live Offline HTML / CSS / JS Preview (`WebPreviewActivity.kt`):** One-tap **`▶ Run HTML`** button under any HTML/SVG code block opens a 100% offline sandboxed `WebView` (`blockNetworkLoads = true`, file access disabled) with **Reload**, **Save `.html`**, and a live **JS Console Error** bar.
 - **Syntax Highlighting (`MarkdownHelper.kt`):** Single-pass non-overlapping color coding for comments, strings, keywords (Kotlin, Python, JS/TS, Java, SQL), HTML tags, and numbers inside fenced code blocks.

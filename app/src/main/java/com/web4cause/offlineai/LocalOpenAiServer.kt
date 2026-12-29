@@ -371,4 +371,22 @@ object LocalOpenAiServer {
             .put("model", model)
             .toString(2)
     }
+
+    /** Ready-to-paste OpenCode / AntiGem provider snippet pointing at Offline Ai. */
+    fun openCodeConfigSnippet(): String {
+        val model = EngineHolder.engine.currentModelName() ?: "offline-ai-local"
+        val modelObj = JSONObject().put("name", "Offline Ai ($model)")
+        val models = JSONObject().put(model, modelObj)
+        val options = JSONObject()
+            .put("baseURL", BASE_URL)
+            .put("apiKey", "offline-ai")
+        val provider = JSONObject()
+            .put("npm", "@ai-sdk/openai-compatible")
+            .put("name", "Offline Ai (Local)")
+            .put("options", options)
+            .put("models", models)
+        return JSONObject()
+            .put("provider", JSONObject().put("offline-ai", provider))
+            .toString(2)
+    }
 }

@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val savedTheme = getSharedPreferences("offline_ai_prefs", Context.MODE_PRIVATE)
+            .getString("theme_mode", AppSettings.THEME_DARK) ?: AppSettings.THEME_DARK
+        applyThemeMode(savedTheme)
         CrashLogger.install(filesDir)
         setTheme(R.style.Theme_OfflineAi)
         super.onCreate(savedInstanceState)
@@ -1230,6 +1233,19 @@ class MainActivity : AppCompatActivity() {
         val checkUpdatesBtn = view.findViewById<Button>(R.id.checkUpdatesButton)
         val appLockBtn = view.findViewById<Button>(R.id.appLockButton)
         val agentToolsBtn = view.findViewById<Button>(R.id.agentToolsButton)
+        val themeModeBtn = view.findViewById<Button>(R.id.themeModeButton)
+
+        val themeOptions = listOf(
+            AppSettings.THEME_DARK to "Theme: Dark",
+            AppSettings.THEME_LIGHT to "Theme: Light",
+            AppSettings.THEME_SYSTEM to "Theme: System"
+        )
+        var selectedThemeIdx = themeOptions.indexOfFirst { it.first == settings.themeMode }.coerceAtLeast(0)
+        themeModeBtn.text = themeOptions[selectedThemeIdx].second
+        themeModeBtn.setOnClickListener {
+            selectedThemeIdx = (selectedThemeIdx + 1) % themeOptions.size
+            themeModeBtn.text = themeOptions[selectedThemeIdx].second
+        }
 
         var selectedAgentTools = settings.agentToolsEnabled
         fun toolsLabel(on: Boolean) = if (on) "AI Tools: ON" else "AI Tools: OFF"
@@ -1335,8 +1351,15 @@ class MainActivity : AppCompatActivity() {
                 settings.voiceLanguageTag = langOptions[selectedLangIdx].first
                 settings.appLockEnabled = selectedAppLock
                 settings.agentToolsEnabled = selectedAgentTools
+                val nextTheme = themeOptions[selectedThemeIdx].first
+                val themeChanged = nextTheme != settings.themeMode
+                settings.themeMode = nextTheme
                 if (selectedAppLock) sessionUnlocked = true
                 applyTtsLanguage()
+                if (themeChanged) {
+                    applyThemeMode(nextTheme)
+                    recreate()
+                }
                 addSystemNotice(
                     String.format(
                         Locale.US,
@@ -1687,7 +1710,8 @@ class MainActivity : AppCompatActivity() {
                 lastSpeedText = String.format(Locale.US, "%.1f tok/s", totalChunks / elapsedSec)
             }
 
-            var toolBadge = ""
+            var usedToolName = ""
+            var usedToolDetail = ""
             if (result.isSuccess && allowTools && !stopRequested) {
                 val toolCall = AgentToolExecutor.parseToolCall(buffer.toString())
                 if (toolCall != null) {
@@ -1699,9 +1723,10 @@ class MainActivity : AppCompatActivity() {
                                     putExtra(MindMapActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
                                 })
                             }
-                            val msgText = "🔧 Opened Mind Map Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
-                            adapter.updateMessageText(assistantIdx, msgText)
-                            conversationHistory.add(ChatMessage(text = msgText, isUser = false))
+                            val msgText = "Opened Mind Map Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
+                            val detail = "topic: ${toolCall.arg.ifBlank { rawText }}"
+                            adapter.updateMessageResult(assistantIdx, msgText, "", toolCall.name, detail)
+                            conversationHistory.add(ChatMessage(text = msgText, isUser = false, toolName = toolCall.name, toolDetail = detail))
                             persistChatHistory()
                             stopRequested = false
                             restoreReadyStatus()
@@ -1714,9 +1739,10 @@ class MainActivity : AppCompatActivity() {
                                     putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, toolCall.arg.ifBlank { rawText })
                                 })
                             }
-                            val msgText = "🔧 Opened PPT Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
-                            adapter.updateMessageText(assistantIdx, msgText)
-                            conversationHistory.add(ChatMessage(text = msgText, isUser = false))
+                            val msgText = "Opened PPT Studio for \"${toolCall.arg.ifBlank { rawText }}\"."
+                            val detail = "topic: ${toolCall.arg.ifBlank { rawText }}"
+                            adapter.updateMessageResult(assistantIdx, msgText, "", toolCall.name, detail)
+                            conversationHistory.add(ChatMessage(text = msgText, isUser = false, toolName = toolCall.name, toolDetail = detail))
                             persistChatHistory()
                             stopRequested = false
                             restoreReadyStatus()
@@ -1745,7 +1771,11 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             if (toolOut.isNotBlank() && !isFinishing && !isDestroyed) {
-                                toolBadge = "🔧 Used ${toolCall.name}\n\n"
+                                usedToolName = toolCall.name
+                                usedToolDetail = buildString {
+                                    if (toolCall.arg.isNotBlank()) append("arg: ${toolCall.arg}\n")
+                                    append(toolOut.take(360))
+                                }
                                 buffer.setLength(0)
                                 val followPrompt = promptTurns.toMutableList().apply {
                                     add(
@@ -1770,7 +1800,7 @@ class MainActivity : AppCompatActivity() {
                                         if (!followDone.get() && !followPending.get() && (now - followLastMs.get() >= 65L)) {
                                             if (followPending.compareAndSet(false, true)) {
                                                 followLastMs.set(now)
-                                                val snap = "$toolBadge${AgentToolExecutor.stripToolTags(buffer.toString())}"
+                                                val snap = AgentToolExecutor.stripToolTags(buffer.toString())
                                                 runOnUiThread {
                                                     followPending.set(false)
                                                     if (!followDone.get() && !isFinishing && !isDestroyed) {
@@ -1788,7 +1818,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val rawReply = "$toolBadge${AgentToolExecutor.stripToolTags(buffer.toString()).trim()}".trim()
+            val rawReply = AgentToolExecutor.stripToolTags(buffer.toString()).trim()
+            val promptTokens = TokenStatsHelper.estimateTokens(
+                promptTurns.joinToString("\n") { it.text } + genConfig.systemPrompt
+            )
+            val outputTokens = TokenStatsHelper.estimateTokens(rawReply)
+            val statsLine = if (rawReply.isNotEmpty()) {
+                TokenStatsHelper.formatOfflineStats(
+                    promptTokens = promptTokens,
+                    outputTokens = outputTokens,
+                    elapsedSeconds = elapsedSec,
+                    chunksCount = totalChunks
+                )
+            } else {
+                ""
+            }
             val sourcesFooter = if (searchResults.isNotEmpty() && !stopRequested && rawReply.isNotEmpty()) {
                 WebSearchClient.formatSourcesFooter(searchResults)
             } else {
@@ -1802,10 +1846,18 @@ class MainActivity : AppCompatActivity() {
                     stopRequested -> "[Stopped]"
                     else -> "(No response generated. Try rephrasing your prompt.)"
                 }
-                adapter.updateMessageText(assistantIdx, displayText)
+                adapter.updateMessageResult(assistantIdx, displayText, statsLine, usedToolName, usedToolDetail)
                 scrollToBottom()
                 if (rawReply.isNotEmpty()) {
-                    conversationHistory.add(ChatMessage(text = displayText, isUser = false))
+                    conversationHistory.add(
+                        ChatMessage(
+                            text = displayText,
+                            isUser = false,
+                            statsLine = statsLine,
+                            toolName = usedToolName,
+                            toolDetail = usedToolDetail
+                        )
+                    )
                     if (settings.autoSpeakEnabled && !stopRequested) {
                         speakText(rawReply)
                     }
@@ -2296,6 +2348,15 @@ class MainActivity : AppCompatActivity() {
     private fun addSystemNotice(text: String) {
         adapter.addMessage(ChatMessage(text = text, isUser = false))
         scrollToBottom()
+    }
+
+    private fun applyThemeMode(mode: String) {
+        val nightMode = when (mode) {
+            AppSettings.THEME_LIGHT -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+            AppSettings.THEME_SYSTEM -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+        }
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(nightMode)
     }
 
     override fun onTrimMemory(level: Int) {

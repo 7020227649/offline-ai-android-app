@@ -21,6 +21,7 @@ class ChatAdapter(
     }
 
     private val collapsedThinkingIds = mutableSetOf<String>()
+    private val expandedToolIds = mutableSetOf<String>()
 
     class MessageViewHolder(val binding: ItemMessageBinding) :
         RecyclerView.ViewHolder(binding.root)
@@ -62,6 +63,17 @@ class ChatAdapter(
         lp.gravity = if (msg.isUser) Gravity.END else Gravity.START
         bubble.layoutParams = lp
 
+        holder.binding.toolStepCard.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                val target = messages[pos]
+                if (!expandedToolIds.add(target.id)) {
+                    expandedToolIds.remove(target.id)
+                }
+                bindThinkingAndText(holder, target)
+            }
+        }
+
         holder.binding.thinkingCard.setOnClickListener {
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) {
@@ -89,12 +101,36 @@ class ChatAdapter(
         val header = holder.binding.thinkingHeader
         val body = holder.binding.thinkingBody
 
+        val toolCard = holder.binding.toolStepCard
+        val toolHeader = holder.binding.toolStepHeader
+        val toolBody = holder.binding.toolStepBody
+        val statsView = holder.binding.statsText
+
         if (msg.isUser) {
+            toolCard.visibility = View.GONE
             card.visibility = View.GONE
             holder.binding.codeActionsBar.visibility = View.GONE
+            statsView.visibility = View.GONE
+            tv.setTextColor(android.graphics.Color.WHITE)
             tv.text = if (msg.pinned) "⭐ ${msg.text}" else msg.text
             tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             return
+        }
+
+        tv.setTextColor(androidx.core.content.ContextCompat.getColor(tv.context, R.color.text_primary))
+
+        if (msg.toolName.isNotEmpty()) {
+            val isExpanded = msg.id in expandedToolIds
+            toolCard.visibility = View.VISIBLE
+            toolHeader.text = if (isExpanded) {
+                "🔧 Tool: ${msg.toolName} ✓  (tap to hide)"
+            } else {
+                "🔧 Tool: ${msg.toolName} ✓  (tap to show)"
+            }
+            toolBody.text = msg.toolDetail
+            toolBody.visibility = if (isExpanded && msg.toolDetail.isNotBlank()) View.VISIBLE else View.GONE
+        } else {
+            toolCard.visibility = View.GONE
         }
 
         val pinPrefix = if (msg.pinned) "⭐ " else ""
@@ -148,6 +184,13 @@ class ChatAdapter(
         } else {
             actionsBar.visibility = View.GONE
         }
+
+        if (msg.statsLine.isNotEmpty()) {
+            statsView.text = msg.statsLine
+            statsView.visibility = View.VISIBLE
+        } else {
+            statsView.visibility = View.GONE
+        }
     }
 
     override fun onBindViewHolder(
@@ -179,10 +222,30 @@ class ChatAdapter(
         notifyItemChanged(index, PAYLOAD_TEXT)
     }
 
+    fun updateMessageResult(
+        index: Int,
+        text: String,
+        statsLine: String,
+        toolName: String = "",
+        toolDetail: String = ""
+    ) {
+        if (index !in messages.indices) return
+        messages[index] = messages[index].copy(
+            text = text,
+            statsLine = statsLine,
+            toolName = toolName,
+            toolDetail = toolDetail
+        )
+        notifyItemChanged(index, PAYLOAD_TEXT)
+    }
+
     fun truncateFrom(index: Int) {
         if (index !in messages.indices) return
         val removed = messages.subList(index, messages.size)
-        removed.forEach { collapsedThinkingIds.remove(it.id) }
+        removed.forEach {
+            collapsedThinkingIds.remove(it.id)
+            expandedToolIds.remove(it.id)
+        }
         val count = removed.size
         removed.clear()
         notifyItemRangeRemoved(index, count)
@@ -197,6 +260,7 @@ class ChatAdapter(
     fun replaceAll(newMessages: List<ChatMessage>) {
         messages.clear()
         collapsedThinkingIds.clear()
+        expandedToolIds.clear()
         messages.addAll(newMessages)
         notifyDataSetChanged()
     }
@@ -206,6 +270,7 @@ class ChatAdapter(
         if (size == 0) return
         messages.clear()
         collapsedThinkingIds.clear()
+        expandedToolIds.clear()
         notifyItemRangeRemoved(0, size)
     }
 }
