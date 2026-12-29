@@ -507,6 +507,7 @@ class MainActivity : AppCompatActivity() {
     private fun showModelsDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_models, null)
         val summaryText = dialogView.findViewById<TextView>(R.id.storageSummaryText)
+        val searchOnlineBtn = dialogView.findViewById<Button>(R.id.searchOnlineModelsButton)
         val container = dialogView.findViewById<LinearLayout>(R.id.modelsContainer)
 
         val totalBytes = ModelCatalog.totalStorageBytes(filesDir)
@@ -519,6 +520,11 @@ class MainActivity : AppCompatActivity() {
             .setView(dialogView)
             .setNegativeButton("Close", null)
             .create()
+
+        searchOnlineBtn.setOnClickListener {
+            dialog.dismiss()
+            showOnlineModelSearchDialog()
+        }
 
         val activeFile = engine.currentModelName()
         val specs = ModelCatalog.allAvailable(filesDir)
@@ -578,6 +584,92 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun showOnlineModelSearchDialog() {
+        val input = EditText(this).apply {
+            hint = "e.g. qwen3, llama, gemma, phi, smollm"
+            setSingleLine(true)
+            setPadding(48, 32, 48, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Search Hugging Face GGUF")
+            .setMessage("Search any new GGUF model released online — no app update needed.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Search") { _, _ ->
+                val query = input.text?.toString()?.trim().orEmpty()
+                if (query.isNotEmpty()) {
+                    runOnlineModelSearch(query)
+                }
+            }
+            .show()
+    }
+
+    private fun runOnlineModelSearch(query: String) {
+        setBusy(true)
+        binding.statusText.text = "Searching Hugging Face for \"$query\"…"
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { HfModelSearch.searchRepos(query) }
+            setBusy(false)
+            result.onSuccess { repos ->
+                if (repos.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "No GGUF models found for \"$query\"", Toast.LENGTH_SHORT).show()
+                    return@onSuccess
+                }
+                val labels = repos.map {
+                    "${it.id}\n${HfModelSearch.formatDownloads(it.downloads)}  •  ${it.likes} likes"
+                }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Results for \"$query\"")
+                    .setItems(labels) { _, idx ->
+                        loadOnlineRepoFiles(repos[idx].id)
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }.onFailure { err ->
+                addSystemNotice("Model search failed: ${err.message}")
+            }
+        }
+    }
+
+    private fun loadOnlineRepoFiles(repoId: String) {
+        setBusy(true)
+        binding.statusText.text = "Fetching files in $repoId…"
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { HfModelSearch.listGgufFiles(repoId) }
+            setBusy(false)
+            result.onSuccess { files ->
+                if (files.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "No standalone .gguf files in $repoId", Toast.LENGTH_SHORT).show()
+                    return@onSuccess
+                }
+                val labels = files.map { f ->
+                    val tag = if (f.isRecommended) " ★ Recommended" else ""
+                    val sizeText = if (f.sizeBytes > 0L) ModelCatalog.formatBytes(f.sizeBytes) else "Unknown size"
+                    val warn = if (f.sizeBytes > 2_600_000_000L) " (Large!)" else ""
+                    "${f.fileName}\n$sizeText$tag$warn"
+                }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(repoId)
+                    .setItems(labels) { _, idx ->
+                        val chosen = files[idx]
+                        val spec = ModelSpec(
+                            id = "hf-${chosen.repoId}-${chosen.fileName}",
+                            displayName = chosen.fileName.removeSuffix(".gguf"),
+                            subtitle = "Hugging Face • ${chosen.repoId}",
+                            fileName = chosen.fileName,
+                            downloadUrl = chosen.downloadUrl,
+                            approxSizeBytes = chosen.sizeBytes.coerceAtLeast(ModelCatalog.MIN_MODEL_BYTES)
+                        )
+                        downloadModel(spec)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }.onFailure { err ->
+                addSystemNotice("Could not load repo files: ${err.message}")
+            }
+        }
     }
 
     private fun confirmDeleteModel(spec: ModelSpec, file: File, isActive: Boolean) {
@@ -820,13 +912,16 @@ class MainActivity : AppCompatActivity() {
         val baseConfig = settings.loadGenerationConfig()
         val memoryBlock = UserMemoryStore.formatForSystemPrompt(filesDir)
         val thinkInstruction = if (settings.thinkModeEnabled) {
-            "\nThink step-by-step and double-check facts and math before answering concisely."
+            "Think step-by-step and double-check facts and math before answering concisely."
         } else {
             ""
         }
+        val combinedSystemPrompt = listOf(baseConfig.systemPrompt, memoryBlock.trim(), thinkInstruction)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
         val genConfig = baseConfig.copy(
             maxTokens = if (settings.thinkModeEnabled) baseConfig.maxTokens.coerceAtLeast(384) else baseConfig.maxTokens,
-            systemPrompt = baseConfig.systemPrompt + memoryBlock + thinkInstruction
+            systemPrompt = combinedSystemPrompt
         )
         val routed = SmartRouter.route(rawText, settings.webSearchEnabled)
         val doWebSearch = (routed as? RouteAction.RunLlm)?.autoWebSearch ?: settings.webSearchEnabled

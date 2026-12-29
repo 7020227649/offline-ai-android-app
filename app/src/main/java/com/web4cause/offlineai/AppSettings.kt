@@ -23,27 +23,20 @@ class AppSettings(context: Context) {
 
         const val DEFAULT_TEMPERATURE = 0.7f
         const val DEFAULT_MAX_TOKENS = 256
-        const val DEFAULT_SYSTEM_PROMPT =
-            "You are Offline Ai, a helpful, concise assistant by web4cause.com."
+        const val DEFAULT_SYSTEM_PROMPT = ""
     }
 
     fun loadGenerationConfig(): GenerationConfig = GenerationConfig(
         temperature = prefs.getFloat(KEY_TEMP, DEFAULT_TEMPERATURE).coerceIn(0.0f, 1.5f),
         maxTokens = prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS).coerceIn(64, 1024),
-        systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
-            ?.trim()
-            .orEmpty()
-            .ifEmpty { DEFAULT_SYSTEM_PROMPT }
+        systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)?.trim().orEmpty()
     )
 
     fun saveGenerationConfig(config: GenerationConfig) {
         prefs.edit()
             .putFloat(KEY_TEMP, config.temperature.coerceIn(0.0f, 1.5f))
             .putInt(KEY_MAX_TOKENS, config.maxTokens.coerceIn(64, 1024))
-            .putString(
-                KEY_SYSTEM_PROMPT,
-                config.systemPrompt.trim().ifEmpty { DEFAULT_SYSTEM_PROMPT }
-            )
+            .putString(KEY_SYSTEM_PROMPT, config.systemPrompt.trim())
             .apply()
     }
 

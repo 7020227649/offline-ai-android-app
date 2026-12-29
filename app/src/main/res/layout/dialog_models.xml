@@ -10,9 +10,22 @@
         android:id="@+id/storageSummaryText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="10dp"
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
+
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/searchOnlineModelsButton"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_send_button"
+        android:minHeight="0dp"
+        android:text="Search New Models Online (Hugging Face)"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="12.5sp"
+        android:textStyle="bold" />
 
     <ScrollView
         android:layout_width="match_parent"

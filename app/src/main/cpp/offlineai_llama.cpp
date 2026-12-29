@@ -25,9 +25,6 @@ const llama_vocab* g_vocab = nullptr;
 int32_t g_n_ctx = 0;
 int32_t g_n_batch = 512;
 
-constexpr const char* kDefaultSystemPrompt =
-    "You are Offline Ai, a helpful, concise assistant by web4cause.com.";
-
 constexpr const char* kStopMarkers[] = {
     "<|im_end|>",
     "<|endoftext|>",
@@ -141,12 +138,11 @@ std::string format_chat_history(
     const std::vector<std::string>& roles,
     const std::vector<std::string>& contents
 ) {
-    const std::string effective_system =
-        system_prompt.empty() ? std::string(kDefaultSystemPrompt) : system_prompt;
-
     std::vector<llama_chat_message> msgs;
     msgs.reserve(roles.size() + 1);
-    msgs.push_back({ "system", effective_system.c_str() });
+    if (!system_prompt.empty()) {
+        msgs.push_back({ "system", system_prompt.c_str() });
+    }
     for (size_t i = 0; i < roles.size(); ++i) {
         msgs.push_back({ roles[i].c_str(), contents[i].c_str() });
     }

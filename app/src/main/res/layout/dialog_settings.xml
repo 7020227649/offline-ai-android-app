@@ -54,6 +54,7 @@
             android:layout_marginTop="6dp"
             android:background="@color/surface_bg"
             android:gravity="top|start"
+            android:hint="Optional — leave blank for no system prompt"
             android:inputType="textCapSentences|textMultiLine"
             android:minLines="3"
             android:padding="10dp"
