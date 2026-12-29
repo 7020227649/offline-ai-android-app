@@ -29,11 +29,20 @@ object MarkdownHelper {
     private val LEGACY_SEP = "\n\nAnswer:\n"
     private val HEADING_REGEX = Regex("""^(#{1,4})\s+(.+)$""")
     private val BULLET_REGEX = Regex("""^[-*]\s+(.+)$""")
-    private val CODE_BLOCK_REGEX = Regex("""```[a-zA-Z0-9_+-]*\n?(.*?)```""", RegexOption.DOT_MATCHES_ALL)
+    private val CODE_BLOCK_REGEX = Regex("""```([a-zA-Z0-9_+-]*)[ \t]*\n?(.*?)```""", RegexOption.DOT_MATCHES_ALL)
     private val INLINE_TOKEN_REGEX = Regex("""(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)""")
+    private val SYNTAX_TOKEN_REGEX = Regex(
+        """(/\*.*?\*/|<!--.*?-->|//[^\n]*|#[^\n]*|--[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|</?[a-zA-Z][a-zA-Z0-9-]*|\b(?:fun|val|var|class|object|interface|return|if|else|when|for|while|do|try|catch|finally|import|package|def|elif|from|as|with|yield|lambda|async|await|function|const|let|export|default|new|this|true|false|null|None|True|False|public|private|protected|static|final|void|int|float|double|string|boolean|SELECT|FROM|WHERE|INSERT|INTO|UPDATE|DELETE|CREATE|TABLE|JOIN|ON|GROUP|BY|ORDER|LIMIT|AND|OR|NOT|AS|VALUES|SET)\b|\b\d+(?:\.\d+)?\b)""",
+        RegexOption.DOT_MATCHES_ALL
+    )
 
     private const val CODE_BG_COLOR = 0xFF0B1120.toInt()
-    private const val CODE_FG_COLOR = 0xFF93C5FD.toInt()
+    private const val CODE_FG_COLOR = 0xFFE2E8F0.toInt()
+    private const val SYN_COMMENT_COLOR = 0xFF64748B.toInt()
+    private const val SYN_STRING_COLOR = 0xFF86EFAC.toInt()
+    private const val SYN_KEYWORD_COLOR = 0xFFC084FC.toInt()
+    private const val SYN_TAG_COLOR = 0xFF7DD3FC.toInt()
+    private const val SYN_NUMBER_COLOR = 0xFFFCD34D.toInt()
     private const val HEADING_FG_COLOR = 0xFFE2E8F0.toInt()
 
     /** Splits reasoning (<think>...</think> or legacy saved Thinking:/Answer:) from the final reply. */
@@ -90,14 +99,18 @@ object MarkdownHelper {
             .trim()
     }
 
-    /** Extracts all fenced code blocks from [raw] so users can copy any block in one tap. */
-    fun extractCodeBlocks(raw: String): List<String> =
+    /** Extracts all fenced code blocks (with language tags) for Copy / Save / Run HTML. */
+    fun extractTypedCodeBlocks(raw: String): List<CodeBlock> =
         CODE_BLOCK_REGEX.findAll(raw)
-            .map { it.groupValues[1].trim('\n') }
-            .filter { it.isNotBlank() }
+            .map { CodeBlock(it.groupValues[1].trim(), it.groupValues[2].trim('\n')) }
+            .filter { it.code.isNotBlank() }
             .toList()
 
-    /** Renders headings, bullets, Markdown tables, bold, italic, inline code, and fenced code blocks. */
+    /** Extracts all fenced code block bodies from [raw] so users can copy any block in one tap. */
+    fun extractCodeBlocks(raw: String): List<String> =
+        extractTypedCodeBlocks(raw).map { it.code }
+
+    /** Renders headings, bullets, Markdown tables, bold, italic, inline code, and syntax-highlighted code blocks. */
     fun renderMarkdown(input: String): CharSequence {
         if (input.isEmpty()) return ""
         val sb = SpannableStringBuilder()
@@ -107,7 +120,8 @@ object MarkdownHelper {
             if (blockMatch.range.first > cursor) {
                 appendProseMarkdown(sb, input.substring(cursor, blockMatch.range.first))
             }
-            val code = blockMatch.groupValues[1].trim('\n')
+            val lang = blockMatch.groupValues[1].trim()
+            val code = blockMatch.groupValues[2].trim('\n')
             val start = sb.length
             sb.append(code)
             val end = sb.length
@@ -116,6 +130,7 @@ object MarkdownHelper {
                 sb.setSpan(BackgroundColorSpan(CODE_BG_COLOR), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(ForegroundColorSpan(CODE_FG_COLOR), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(0.90f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                applySyntaxHighlighting(sb, start, code, lang)
             }
             cursor = blockMatch.range.last + 1
         }
@@ -123,6 +138,32 @@ object MarkdownHelper {
             appendProseMarkdown(sb, input.substring(cursor))
         }
         return sb
+    }
+
+    private fun applySyntaxHighlighting(sb: SpannableStringBuilder, offset: Int, code: String, lang: String) {
+        val lowerLang = lang.lowercase()
+        val allowHashComment = lowerLang in setOf("py", "python", "sh", "bash", "shell", "yaml", "yml", "")
+        val allowDashComment = lowerLang in setOf("sql", "sqlite", "postgres", "mysql", "")
+        for (m in SYNTAX_TOKEN_REGEX.findAll(code)) {
+            val tok = m.value
+            val color = when {
+                tok.startsWith("/*") || tok.startsWith("<!--") || tok.startsWith("//") -> SYN_COMMENT_COLOR
+                tok.startsWith("#") && allowHashComment && !tok.matches(Regex("#[0-9a-fA-F]{3,8}")) -> SYN_COMMENT_COLOR
+                tok.startsWith("--") && allowDashComment -> SYN_COMMENT_COLOR
+                tok.startsWith("\"") || tok.startsWith("'") -> SYN_STRING_COLOR
+                tok.startsWith("<") -> SYN_TAG_COLOR
+                tok[0].isDigit() -> SYN_NUMBER_COLOR
+                tok.startsWith("#") -> continue // CSS hex color, leave neutral
+                tok.startsWith("--") -> continue
+                else -> SYN_KEYWORD_COLOR
+            }
+            sb.setSpan(
+                ForegroundColorSpan(color),
+                offset + m.range.first,
+                offset + m.range.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
     }
 
     private fun appendProseMarkdown(sb: SpannableStringBuilder, text: String) {

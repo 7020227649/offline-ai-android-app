@@ -10,6 +10,9 @@ import com.web4cause.offlineai.databinding.ItemMessageBinding
 
 class ChatAdapter(
     private val messages: MutableList<ChatMessage>,
+    private val onRunHtml: (CodeBlock) -> Unit = {},
+    private val onCopyCode: (CodeBlock) -> Unit = {},
+    private val onSaveCode: (CodeBlock) -> Unit = {},
     private val onMessageLongClick: (ChatMessage, Int) -> Unit = { _, _ -> }
 ) : RecyclerView.Adapter<ChatAdapter.MessageViewHolder>() {
 
@@ -88,6 +91,7 @@ class ChatAdapter(
 
         if (msg.isUser) {
             card.visibility = View.GONE
+            holder.binding.codeActionsBar.visibility = View.GONE
             tv.text = if (msg.pinned) "⭐ ${msg.text}" else msg.text
             tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             return
@@ -95,6 +99,7 @@ class ChatAdapter(
 
         val pinPrefix = if (msg.pinned) "⭐ " else ""
         val split = MarkdownHelper.splitThinking(msg.text)
+        val displayBody = if (split.hasThinking) split.answer else msg.text
         if (split.hasThinking) {
             card.visibility = View.VISIBLE
             val isCollapsed = msg.id in collapsedThinkingIds
@@ -117,6 +122,31 @@ class ChatAdapter(
             card.visibility = View.GONE
             tv.text = MarkdownHelper.renderMarkdown("$pinPrefix${msg.text}")
             tv.visibility = if (msg.text.isEmpty() && iv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        val codeBlocks = MarkdownHelper.extractTypedCodeBlocks(displayBody)
+        val actionsBar = holder.binding.codeActionsBar
+        if (codeBlocks.isNotEmpty()) {
+            val primaryBlock = codeBlocks.first()
+            val htmlBlock = codeBlocks.firstOrNull { CodeFileHelper.isHtmlPreviewable(it) }
+            val ext = CodeFileHelper.extensionForLanguage(primaryBlock.language, primaryBlock.code)
+            actionsBar.visibility = View.VISIBLE
+
+            holder.binding.runHtmlButton.apply {
+                if (htmlBlock != null) {
+                    visibility = View.VISIBLE
+                    setOnClickListener { onRunHtml(htmlBlock) }
+                } else {
+                    visibility = View.GONE
+                }
+            }
+            holder.binding.copyCodeButton.setOnClickListener { onCopyCode(primaryBlock) }
+            holder.binding.saveCodeButton.apply {
+                text = "Save .$ext"
+                setOnClickListener { onSaveCode(primaryBlock) }
+            }
+        } else {
+            actionsBar.visibility = View.GONE
         }
     }
 

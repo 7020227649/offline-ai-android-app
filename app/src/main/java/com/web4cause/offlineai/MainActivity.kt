@@ -103,9 +103,19 @@ class MainActivity : AppCompatActivity() {
 
         showLastCrashIfAny()
 
-        adapter = ChatAdapter(messages) { message, position ->
-            showMessageActions(message, position)
-        }
+        adapter = ChatAdapter(
+            messages = messages,
+            onRunHtml = { block -> launchHtmlPreview(block) },
+            onCopyCode = { block ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Code", block.code))
+                Toast.makeText(this, "Code copied!", Toast.LENGTH_SHORT).show()
+            },
+            onSaveCode = { block -> saveCodeBlockToDownloads(block) },
+            onMessageLongClick = { message, position ->
+                showMessageActions(message, position)
+            }
+        )
         binding.chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
@@ -2005,7 +2015,8 @@ class MainActivity : AppCompatActivity() {
                 ?.text
         }
 
-        val codeBlocks = MarkdownHelper.extractCodeBlocks(message.text)
+        val typedBlocks = MarkdownHelper.extractTypedCodeBlocks(message.text)
+        val htmlBlock = typedBlocks.firstOrNull { CodeFileHelper.isHtmlPreviewable(it) }
         val options = mutableListOf(
             "Copy",
             if (message.pinned) "Unpin" else "Pin",
@@ -2016,8 +2027,12 @@ class MainActivity : AppCompatActivity() {
             "Open as Mind Map",
             "Create PPT"
         )
-        if (codeBlocks.isNotEmpty()) {
+        if (htmlBlock != null) {
+            options.add("Run HTML Preview")
+        }
+        if (typedBlocks.isNotEmpty()) {
             options.add("Copy Code Block")
+            options.add("Save Code to Downloads")
         }
         if (message.isUser && !isBusy && !isGenerating) {
             options.add("Edit & Re-run")
@@ -2034,10 +2049,16 @@ class MainActivity : AppCompatActivity() {
                         cm.setPrimaryClip(ClipData.newPlainText("Offline Ai", message.text))
                         Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     }
+                    "Run HTML Preview" -> {
+                        if (htmlBlock != null) launchHtmlPreview(htmlBlock)
+                    }
                     "Copy Code Block" -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Code", codeBlocks.first()))
+                        cm.setPrimaryClip(ClipData.newPlainText("Code", typedBlocks.first().code))
                         Toast.makeText(this, "Code block copied!", Toast.LENGTH_SHORT).show()
+                    }
+                    "Save Code to Downloads" -> {
+                        saveCodeBlockToDownloads(typedBlocks.first())
                     }
                     "Pin", "Unpin" -> {
                         val nextPinned = !message.pinned
@@ -2124,6 +2145,33 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .show()
+    }
+
+    private fun launchHtmlPreview(block: CodeBlock) {
+        runCatching {
+            startActivity(
+                Intent(this, WebPreviewActivity::class.java).apply {
+                    putExtra(WebPreviewActivity.EXTRA_HTML_CODE, block.code)
+                    putExtra(WebPreviewActivity.EXTRA_TITLE, "Offline Live Preview")
+                }
+            )
+        }.onFailure { err ->
+            Toast.makeText(this, "Could not open HTML preview: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveCodeBlockToDownloads(block: CodeBlock) {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                CodeFileHelper.saveToDownloads(applicationContext, block)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            res.onSuccess { path ->
+                Toast.makeText(this@MainActivity, "Saved $path", Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                Toast.makeText(this@MainActivity, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun exportMessageAsDocx(title: String, body: String) {

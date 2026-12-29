@@ -11,6 +11,11 @@ A fast, rock-solid, modern Android AI app (`com.web4cause.offlineai`) targeting 
 - **PicoClaw Hub & Local OpenAI API Bridge:** Auto-started `http://127.0.0.1:8080/v1` server (with chunked-encoding support + one-tap `Downloads/picoclaw_config.json`), plus 12+ zero-root Android phone automations.
 - **Jarvis WhatsApp Business Auto-Reply:** Strictly locked to `com.whatsapp.w4b` + User `0` (ignores Xiaomi Dual App clones), grounded in verified offline knowledge for **web4cause.com** and **globalsocialworkjobs.com**, with **60-second delayed takeover**, **message batching**, **per-contact multi-turn memory**, and **15-minute auto-pause when you reply**.
 
+## What's New in `v2.12.0` (Coding Mode)
+- **Live Offline HTML / CSS / JS Preview (`WebPreviewActivity.kt`):** One-tap **`▶ Run HTML`** button under any HTML/SVG code block opens a 100% offline sandboxed `WebView` (`blockNetworkLoads = true`, file access disabled) with **Reload**, **Save `.html`**, and a live **JS Console Error** bar.
+- **Syntax Highlighting (`MarkdownHelper.kt`):** Single-pass non-overlapping color coding for comments, strings, keywords (Kotlin, Python, JS/TS, Java, SQL), HTML tags, and numbers inside fenced code blocks.
+- **Save Code Block to Downloads (`CodeFileHelper.kt`):** One-tap **`Save .py / .js / .kt / .html / .sql / …`** button right underneath code blocks (auto-detects extension from fence tag or content and saves cleanly via Android 10+ `MediaStore.Downloads`).
+
 ## What's New in `v2.11.1` (Bug Audit & Fixes)
 - **Fixed Home-Screen Widget `<ripple>` crash risk:** Replaced `<ripple>` drawables in `widget_offline_ai.xml` with plain `<shape>` drawables (`bg_widget_primary.xml`, `bg_widget_chip.xml`) so Xiaomi HyperOS & Android 10 launchers never fail to inflate the widget.
 - **Fixed thread-safety races in `JarvisStore` & `ChatThreadStore`:** Synchronized all JSON reads/writes so background Jarvis replies and chat persistence never clobber concurrent UI edits.

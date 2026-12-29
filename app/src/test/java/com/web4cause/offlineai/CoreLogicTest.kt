@@ -277,4 +277,23 @@ class CoreLogicTest {
         val cleaned = AgentToolExecutor.stripToolTags("""Sure! <tool>{"name":"calc","arg":"2+2"}</tool> Done.""")
         assertEquals("Sure!  Done.", cleaned)
     }
+
+    @Test
+    fun codeFileHelper_detectsExtensionsAndHtmlPreview() {
+        assertEquals("py", CodeFileHelper.extensionForLanguage("python"))
+        assertEquals("kt", CodeFileHelper.extensionForLanguage("kotlin"))
+        assertEquals("sql", CodeFileHelper.extensionForLanguage("sql"))
+        assertEquals("html", CodeFileHelper.extensionForLanguage("", "<div><h1>Hi</h1></div>"))
+        assertEquals("py", CodeFileHelper.extensionForLanguage("", "def greet(name):\n    print(name)"))
+
+        val htmlBlock = CodeBlock("html", "<div>Hello</div>")
+        assertTrue(CodeFileHelper.isHtmlPreviewable(htmlBlock))
+        assertTrue(CodeFileHelper.wrapHtmlIfNeeded(htmlBlock.code).contains("<!DOCTYPE html>"))
+        assertFalse(CodeFileHelper.isHtmlPreviewable(CodeBlock("python", "print(1)")))
+
+        val typed = MarkdownHelper.extractTypedCodeBlocks("Demo:\n```js\nconsole.log(42)\n```")
+        assertEquals(1, typed.size)
+        assertEquals("js", typed[0].language)
+        assertEquals("console.log(42)", typed[0].code)
+    }
 }
