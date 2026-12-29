@@ -1,8 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Used for optional model downloads and live web search; local chat works offline. -->
+    <!-- Used for optional model downloads, live web search, and local loopback API. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Install-time normal permission for setting alarms & timers from PicoClaw Hub. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+    <!-- Android 11+ package visibility so PicoClaw Hub can launch installed apps. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -30,6 +52,11 @@
 
         <activity
             android:name=".PresentationActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PicoClawActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

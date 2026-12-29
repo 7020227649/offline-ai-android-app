@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.apiBridgeButton.setOnClickListener {
-            showApiBridgeDialog()
+            startActivity(Intent(this, PicoClawActivity::class.java))
         }
 
         binding.sendButton.setOnClickListener {
@@ -959,6 +959,18 @@ class MainActivity : AppCompatActivity() {
                             putExtra(PresentationActivity.EXTRA_INITIAL_TOPIC, action.topic)
                         }
                     )
+                    return
+                }
+                is RouteAction.OpenPicoClaw -> {
+                    if (overrideText == null) binding.messageInput.setText("")
+                    val status = PicoClawActions.executeCommand(this, action.command)
+                    val uMsg = ChatMessage(text = rawText, isUser = true)
+                    val aMsg = ChatMessage(text = status, isUser = false)
+                    conversationHistory.add(uMsg)
+                    conversationHistory.add(aMsg)
+                    addChatBubble(uMsg)
+                    addChatBubble(aMsg)
+                    persistChatHistory()
                     return
                 }
                 is RouteAction.InstantReply -> {

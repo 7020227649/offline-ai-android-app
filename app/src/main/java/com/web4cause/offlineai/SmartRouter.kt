@@ -11,6 +11,7 @@ sealed class RouteAction {
     data class InstantReply(val text: String) : RouteAction()
     data class OpenMindMap(val topic: String) : RouteAction()
     data class OpenPpt(val topic: String) : RouteAction()
+    data class OpenPicoClaw(val command: String) : RouteAction()
     data class RunLlm(val autoWebSearch: Boolean, val memorySavedNote: String? = null) : RouteAction()
 }
 
@@ -41,6 +42,10 @@ object SmartRouter {
         "currently", "who is", "right now", "live", "2025", "2026", "2027",
         "release date", "stock", "exchange rate"
     )
+    private val PHONE_CMD_REGEX = Regex(
+        """^(?:turn\s+(?:on|off)\s+(?:the\s+)?(?:flashlight|torch)|(?:toggle\s+)?(?:flashlight|torch)|set\s+(?:an\s+)?alarm\b.*|set\s+(?:a\s+)?timer\b.*|open\s+(?:camera|wifi|wi-fi|bluetooth|battery|youtube|whatsapp|chrome|maps|gmail|spotify|calculator|clock|settings|gallery|contacts)\b.*|navigate\s+to\s+.+|directions\s+to\s+.+|call\s+[+0-9\s\-]{3,})$""",
+        RegexOption.IGNORE_CASE
+    )
     private val DATE_TIME_REGEX = Regex(
         """^(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date|day)|today'?s\s+date|date\s+today|time\s+now)\??$""",
         RegexOption.IGNORE_CASE
@@ -66,6 +71,11 @@ object SmartRouter {
         if (DATE_TIME_REGEX.matches(text)) {
             val formatted = SimpleDateFormat("EEEE, d MMMM yyyy • hh:mm a", Locale.getDefault()).format(Date())
             return RouteAction.InstantReply("Local date & time: $formatted")
+        }
+
+        // 3b. Direct PicoClaw phone automation command
+        if (PHONE_CMD_REGEX.matches(text)) {
+            return RouteAction.OpenPicoClaw(text)
         }
 
         // 4. Exact math evaluation
